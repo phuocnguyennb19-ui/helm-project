@@ -1,0 +1,31 @@
+# apps/fluent-bit/prod.yaml
+configmap:
+  enabled: true
+  nameOverride: "fluent-bit-config"
+  data:
+    fluent-bit.conf: |
+      [SERVICE]
+          Flush         2          # flush nhanh hơn ở prod
+          Log_Level     warn
+
+      [INPUT]
+          Name              tail
+          Path              /var/log/containers/*.log
+          Parser            docker
+          Tag               kube.*
+          Mem_Buf_Limit     100MB   # buffer lớn hơn ở prod
+
+      [FILTER]
+          Name          kubernetes
+          Match         kube.*
+          Merge_Log     On
+
+      [OUTPUT]
+          Name                kafka
+          Match               kube.*
+          Brokers             kafka-prod-1:9092,kafka-prod-2:9092,kafka-prod-3:9092
+          Topics              k8s-logs-prod
+          Timestamp_Key       @timestamp
+          Timestamp_Format    iso8601
+          Retry_Limit         5
+          rdkafka.request.required.acks -1   # acks all ở prod

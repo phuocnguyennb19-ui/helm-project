@@ -1,0 +1,28 @@
+# apps/backend/dev.yaml
+deployment:
+  replicaCount: 1
+  container:
+    image:
+      tag: "dev"
+    env:
+      - name: PORT
+        value: "8080"
+      - name: LOG_LEVEL
+        value: "debug"
+      - name: DB_HOST
+        value: "database.dev.svc.cluster.local"
+
+configmap:
+  enabled: true
+  data:
+    LOG_LEVEL: "debug"
+    DB_HOST: "database.dev.svc.cluster.local"
+    DB_PORT: "5432"
+    DB_NAME: "appdb_dev"
+
+secret:
+  enabled: true
+  stringData:
+    DB_USER: "dev_user"
+    DB_PASSWORD: "dev_password_change_me"
+    JWT_SECRET: "dev_jwt_secret_change_me"

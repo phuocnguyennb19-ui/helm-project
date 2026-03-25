@@ -1,0 +1,30 @@
+# apps/frontend/dev.yaml
+deployment:
+  replicaCount: 1
+  container:
+    image:
+      tag: "dev"
+    env:
+      - name: NODE_ENV
+        value: "development"
+      - name: API_URL
+        value: "http://backend.dev.svc.cluster.local"
+
+configmap:
+  enabled: true
+  data:
+    FEATURE_FLAGS: "all"
+    LOG_LEVEL: "debug"
+
+ingress:
+  rules:
+    - host: frontend.dev.local
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: frontend-service
+                port:
+                  number: 80

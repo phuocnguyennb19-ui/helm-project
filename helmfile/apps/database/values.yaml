@@ -1,0 +1,74 @@
+# ============================================================
+# apps/database/values.yaml
+# Config BASE cho database (chung mọi môi trường)
+# ⚠️  Database thường dùng StatefulSet, nhưng chart này dùng
+#     Deployment — phù hợp cho dev/staging, prod nên dùng
+#     managed DB (RDS, CloudSQL) hoặc chart riêng như bitnami/postgresql
+# ============================================================
+
+deployment:
+  enabled: true
+  replicaCount: 1  # Database KHÔNG scale ngang — luôn để 1
+  revisionHistoryLimit: 2
+  strategy:
+    type: Recreate  # Recreate thay vì RollingUpdate cho DB
+  container:
+    image:
+      repository: "postgres"
+      tag: "15"
+      pullPolicy: IfNotPresent
+    ports:
+      - name: postgres
+        containerPort: 5432
+        protocol: TCP
+    env:
+      - name: POSTGRES_DB
+        value: "appdb"
+      - name: PGDATA
+        value: "/var/lib/postgresql/data/pgdata"
+    resources:
+      requests:
+        cpu: "100m"
+        memory: "256Mi"
+      limits:
+        cpu: "1000m"
+        memory: "1Gi"
+    livenessProbe:
+      exec:
+        command:
+          - pg_isready
+          - -U
+          - postgres
+      initialDelaySeconds: 30
+      periodSeconds: 20
+      timeoutSeconds: 5
+      failureThreshold: 3
+    readinessProbe:
+      exec:
+        command:
+          - pg_isready
+          - -U
+          - postgres
+      initialDelaySeconds: 15
+      periodSeconds: 10
+      timeoutSeconds: 3
+      failureThreshold: 3
+    volumeMounts:
+      - name: postgres-data
+        mountPath: /var/lib/postgresql/data
+
+  volumes:
+    - name: postgres-data
+      emptyDir: {}   # ← dev only, dùng PVC ở staging/prod
+
+service:
+  enabled: true
+  type: ClusterIP
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: 5432
+      protocol: TCP
+
+ingress:
+  enabled: false  # Database không expose ra ngoài

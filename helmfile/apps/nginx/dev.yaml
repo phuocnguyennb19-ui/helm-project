@@ -1,0 +1,20 @@
+# apps/nginx/dev.yaml
+deployment:
+  replicaCount: 1
+  container:
+    image:
+      tag: "1.25-dev"
+
+ingress:
+  enabled: true
+  rules:
+    - host: nginx.dev.local
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: nginx-service
+                port:
+                  number: 80

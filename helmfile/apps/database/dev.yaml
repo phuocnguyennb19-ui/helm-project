@@ -1,0 +1,14 @@
+# apps/database/dev.yaml
+deployment:
+  container:
+    image:
+      tag: "15"
+  volumes:
+    - name: postgres-data
+      emptyDir: {}   # dev: không cần persistent
+
+secret:
+  enabled: true
+  stringData:
+    POSTGRES_USER: "dev_user"
+    POSTGRES_PASSWORD: "dev_password"

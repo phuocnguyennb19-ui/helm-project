@@ -1,0 +1,132 @@
+# ============================================================
+# helmfile.yaml — Entry point
+# Usage:
+#   helmfile -e dev sync
+#   helmfile -e staging sync
+#   helmfile -e prod sync
+#   helmfile -e prod -l app=nginx sync
+# ============================================================
+
+repositories:
+  - name: confluent
+    url: https://confluentinc.github.io/cp-helm-charts
+  - name: kafka-ui
+    url: https://provectus.github.io/kafka-ui-charts
+
+environments:
+  dev:
+    values:
+      - envs/dev/env.yaml
+  staging:
+    values:
+      - envs/staging/env.yaml
+  prod:
+    values:
+      - envs/prod/env.yaml
+
+---
+
+releases:
+  # ── NGINX (Ingress / Reverse Proxy) ──────────────────────
+  - name: nginx
+    namespace: {{ .Values.namespace }}
+    chart: ../Template Chart
+    labels:
+      app: nginx
+      tier: proxy
+    values:
+      - common/common.yaml
+      - apps/nginx/values.yaml
+      - apps/nginx/{{ .Environment.Name }}.yaml
+    installed: true
+
+  # ── FRONTEND ─────────────────────────────────────────────
+  - name: frontend
+    namespace: {{ .Values.namespace }}
+    chart: ../Template Chart
+    labels:
+      app: frontend
+      tier: web
+    values:
+      - common/common.yaml
+      - apps/frontend/values.yaml
+      - apps/frontend/{{ .Environment.Name }}.yaml
+    installed: true
+
+  # ── BACKEND ──────────────────────────────────────────────
+  - name: backend
+    namespace: {{ .Values.namespace }}
+    chart: ../Template Chart
+    labels:
+      app: backend
+      tier: api
+    values:
+      - common/common.yaml
+      - apps/backend/values.yaml
+      - apps/backend/{{ .Environment.Name }}.yaml
+    installed: true
+
+  # ── DATABASE ─────────────────────────────────────────────
+  - name: database
+    namespace: {{ .Values.namespace }}
+    chart: ../Template Chart
+    labels:
+      app: database
+      tier: data
+    values:
+      - common/common.yaml
+      - apps/database/values.yaml
+      - apps/database/{{ .Environment.Name }}.yaml
+    installed: true
+
+  # ── FE-PAGE-0001 ──────────────────────────────────────────
+  - name: fe-page-0001
+    namespace: {{ .Values.namespace }}
+    chart: ../Template Chart
+    labels:
+      app: fe-page-0001
+      tier: web
+    values:
+      - common/common.yaml
+      - apps/fe-page-0001/values.yaml
+      - apps/fe-page-0001/{{ .Environment.Name }}.yaml
+    installed: true
+
+  # ── FLUENT-BIT (Logging) ──────────────────────────────────
+  - name: fluent-bit
+    namespace: {{ .Values.namespace }}
+    chart: ../Template Chart
+    labels:
+      app: fluent-bit
+      tier: logging
+    values:
+      - common/common.yaml
+      - apps/fluent-bit/values.yaml
+      - apps/fluent-bit/{{ .Environment.Name }}.yaml
+    installed: true
+
+  # ── KAFKA BROKER ──────────────────────────────────────────
+  - name: kafka
+    namespace: {{ .Values.namespace }}
+    chart: confluent/cp-helm-charts
+    labels:
+      app: kafka
+      tier: messaging
+    values:
+      - apps/kafka/values.yaml
+      - apps/kafka/{{ .Environment.Name }}.yaml
+    installed: true
+
+  # ── KAFKA UI ──────────────────────────────────────────────
+  - name: kafka-ui
+    namespace: {{ .Values.namespace }}
+    chart: kafka-ui/kafka-ui
+    labels:
+      app: kafka-ui
+      tier: messaging
+    needs:
+      - kafka
+    values:
+      - apps/kafka-ui/values.yaml
+      - apps/kafka-ui/{{ .Environment.Name }}.yaml
+    installed: true
