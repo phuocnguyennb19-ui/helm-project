@@ -176,3 +176,20 @@ networkPolicy:
   enabled: false
   ingress: []
   egress: []
+
+daemonset:
+  enabled: false
+pdb:
+  enabled: false
+hpa:
+  enabled: false
+configmap:
+  enabled: false
+secret:
+  enabled: false
+service:
+  enabled: false
+ingress:
+  enabled: false
+networkPolicy:
+  enabled: false
