@@ -30,7 +30,7 @@ releases:
   # ── NGINX (Ingress / Reverse Proxy) ──────────────────────
   - name: nginx
     namespace: {{ .Values.namespace }}
-    chart: ../Template Chart
+    chart: ../template-chart
     labels:
       app: nginx
       tier: proxy
@@ -43,7 +43,7 @@ releases:
   # ── FRONTEND ─────────────────────────────────────────────
   - name: frontend
     namespace: {{ .Values.namespace }}
-    chart: ../Template Chart
+    chart: ../template-chart
     labels:
       app: frontend
       tier: web
@@ -56,7 +56,7 @@ releases:
   # ── BACKEND ──────────────────────────────────────────────
   - name: backend
     namespace: {{ .Values.namespace }}
-    chart: ../Template Chart
+    chart: ../template-chart
     labels:
       app: backend
       tier: api
@@ -69,7 +69,7 @@ releases:
   # ── DATABASE ─────────────────────────────────────────────
   - name: database
     namespace: {{ .Values.namespace }}
-    chart: ../Template Chart
+    chart: ../template-chart
     labels:
       app: database
       tier: data
@@ -82,7 +82,7 @@ releases:
   # ── FE-PAGE-0001 ──────────────────────────────────────────
   - name: fe-page-0001
     namespace: {{ .Values.namespace }}
-    chart: ../Template Chart
+    chart: ../template-chart
     labels:
       app: fe-page-0001
       tier: web
@@ -95,7 +95,7 @@ releases:
   # ── FLUENT-BIT (Logging) ──────────────────────────────────
   - name: fluent-bit
     namespace: {{ .Values.namespace }}
-    chart: ../Template Chart
+    chart: ../template-chart
     labels:
       app: fluent-bit
       tier: logging

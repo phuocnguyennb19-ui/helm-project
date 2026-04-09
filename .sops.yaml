@@ -1,0 +1,4 @@
+creation_rules:
+  # Encrypt all secrets.yaml files with this PGP key
+  - path_regex: .*/secrets\.yaml$
+    pgp: "1234567890ABCDEF1234567890ABCDEF12345678"

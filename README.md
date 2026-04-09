@@ -15,7 +15,7 @@
 
 ```
 k8s/
-├── Template Chart/                    ← Helm chart dùng CHUNG cho mọi app
+├── template-chart/                    ← Helm chart dùng CHUNG cho mọi app
 │   ├── Chart.yaml
 │   ├── values.yaml                    ← Default values (fallback cuối cùng)
 │   └── templates/
@@ -59,7 +59,7 @@ k8s/
 ### Thứ tự merge values (thấp → cao ưu tiên)
 
 ```
-Template Chart/values.yaml     (1) fallback — thấp nhất
+template-chart/values.yaml     (1) fallback — thấp nhất
          ↓
 common/common.yaml             (2) default chung mọi app
          ↓
@@ -291,7 +291,7 @@ releases:
   # ── PAYMENT SERVICE ──────────────────────────────────────
   - name: payment-service
     namespace: {{ .Values.namespace }}
-    chart: ../Template Chart
+    chart: ../template-chart
     labels:
       app: payment-service
       tier: api
@@ -308,7 +308,7 @@ releases:
 # Render template xem output có đúng không
 helmfile -e dev -l app=fe_page_0001 template
 
-helm template fe-page-0001 "./Template Chart" \
+helm template fe-page-0001 "./template-chart" \
   -f helmfile/common/common.yaml \
   -f helmfile/apps/fe_page_0001/values.yaml \
   -f helmfile/apps/fe_page_0001/dev.yaml \
@@ -369,7 +369,7 @@ helmfile -e dev -l app=payment-service destroy
 
 | File | Chứa gì |
 |------|---------|
-| `Template Chart/values.yaml` | Default fallback — hiếm khi sửa |
+| `template-chart/values.yaml` | Default fallback — hiếm khi sửa |
 | `common/common.yaml` | Feature flags mặc định (`enabled: false`), resource defaults chung |
 | `apps/<app>/values.yaml` | Image repo, port, probe path — không thay đổi theo env |
 | `apps/<app>/dev.yaml` | `replicaCount=1`, `tag=dev`, `log=debug`, secret plaintext OK |
