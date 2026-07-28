@@ -266,7 +266,7 @@ deploy:setup:
       echo "Migration : ${MIGRATION_ENABLED:-false}"
 
       # Dry-run: validate all templates render cleanly before applying
-      cd release/
+      cd .
       export HELMFILE_WORKDIR=$(mktemp -d)
       IMAGE_TAG=$IMAGE_TAG helmfile \
         --selector name=$SERVICE_NAME \
@@ -294,7 +294,7 @@ deploy:apply:
 
       echo "[INFO] Deploying ${SERVICE_NAME} → ${DEPLOY_ENV} @ ${IMAGE_TAG}"
 
-      cd release/
+      cd .
       IMAGE_TAG=$IMAGE_TAG helmfile sync \
         --selector name=$SERVICE_NAME \
         -e $DEPLOY_ENV

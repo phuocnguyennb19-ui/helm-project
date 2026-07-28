@@ -43,7 +43,7 @@
 .helmfile:
   image: $DEPLOY_TOOLS_IMAGE
   variables:
-    HELMFILE_DIR: release
+    HELMFILE_DIR: .
   before_script:
     - *hf-aws-auth
     - *hf-eks-kubeconfig
@@ -54,8 +54,17 @@
 # ── LINT — render mọi release (không cần cluster) ───────────
 .helmfile-lint-changes: &helmfile-lint-changes
   changes:
-    - release/**/*
-    - "!release/argocd/gitops/**/*"
+    - helmfile.yaml.gotmpl
+    - environments.yaml
+    - repositories.yaml
+    - "k8s/**/*"
+    - "infra/**/*"
+    - "security/**/*"
+    - "observability/**/*"
+    - "data/**/*"
+    - "delivery/**/*"
+    - "apps/**/*"
+    - "!delivery/argocd/gitops/**/*"     # gitops = workflow argocd riêng
 
 helmfile:lint:
   extends: .helmfile
@@ -63,7 +72,6 @@ helmfile:lint:
   # lint chỉ cần render → bỏ before_script cần cluster
   before_script:
     - *hf-sops-setup
-    - cd release
   script:
     - |
       for ENV in dev staging prod; do

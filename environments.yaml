@@ -1,12 +1,16 @@
 # ============================================================
-# Shared environment knobs — BASE file (included via `bases:`).
+# Shared environment VALUES — BASE file (included via `bases:`).
 #
-# Loaded by the root helmfile AND every per-tool helmfile, so all
-# releases see the same dev/staging/prod values. Change env-wide
-# defaults (namespace, storageClass, ingress) here in ONE place.
+# Loaded by the root helmfile AND every per-domain helmfile, so all releases
+# see the same dev/staging/prod values. Change env-wide defaults (namespace,
+# storageClass, ingress) here in ONE place.
 #
-# Per-tool sizing (replicas/retention/resources) stays in each
-# tool's values.yaml.gotmpl `$size` table — not here.
+# ⚠ SECRETS are declared PER-HELMFILE, not here — because SOPS secret paths
+# resolve relative to the evaluating helmfile's cwd. Root uses `secrets/<env>.yaml`;
+# each sub-helmfile uses `../secrets/<env>.yaml`. See any <domain>/helmfile.yaml.gotmpl.
+#
+# Per-tool sizing (replicas/retention/resources) stays in each tool's
+# values.yaml.gotmpl `$size` table — not here.
 # ============================================================
 environments:
   dev:
@@ -18,8 +22,6 @@ environments:
         storageClass: ""
         ingressClass: nginx-dev
         ingressDomain: dev.viettq.com
-    secrets:
-      - secrets/dev.yaml          # → .Values.secrets.* (SOPS/age; encrypt trước khi chạy)
   staging:
     values:
       - env: staging
@@ -29,8 +31,6 @@ environments:
         storageClass: ""
         ingressClass: nginx-staging
         ingressDomain: staging.viettq.com
-    secrets:
-      - secrets/staging.yaml
   prod:
     values:
       - env: prod
@@ -40,5 +40,3 @@ environments:
         storageClass: ""
         ingressClass: nginx-prod
         ingressDomain: viettq.com
-    secrets:
-      - secrets/prod.yaml

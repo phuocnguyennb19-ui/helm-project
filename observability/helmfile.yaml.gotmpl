@@ -1,0 +1,96 @@
+# ============================================================
+# observability/ — dashboards + logs + traces + long-term metrics.
+# Deploy sau k8s (kps CRD) + data (mimir cần minio). `needs` chỉ còn INTRA
+# (grafana→loki/tempo/opensearch, otel→tempo/loki, alloy→loki, dashboards→opensearch).
+# ============================================================
+bases:
+  - ../environments.yaml
+  - ../repositories.yaml
+environments:
+  dev:     { secrets: [ ../secrets/dev.yaml ] }
+  staging: { secrets: [ ../secrets/staging.yaml ] }
+  prod:    { secrets: [ ../secrets/prod.yaml ] }
+
+---
+{{- $env := .Environment.Name }}
+
+releases:
+  - name: loki
+    namespace: observability
+    chart: grafana/loki
+    version: 7.1.0
+    missingFileHandler: Warn
+    labels: { name: loki, tier: infra, component: logs, env: "{{ $env }}" }
+    values:
+      - loki/values.yaml.gotmpl
+      - loki/config.yaml.gotmpl
+
+  - name: tempo
+    namespace: observability
+    chart: grafana/tempo
+    version: 1.24.4
+    missingFileHandler: Warn
+    labels: { name: tempo, tier: infra, component: traces, env: "{{ $env }}" }
+    values:
+      - tempo/values.yaml.gotmpl
+
+  - name: mimir
+    namespace: observability
+    chart: grafana/mimir-distributed
+    version: 5.7.0
+    # cần database/minio — thoả bằng thứ tự include (data trước observability)
+    missingFileHandler: Warn
+    labels: { name: mimir, tier: infra, component: metrics, env: "{{ $env }}" }
+    values:
+      - mimir/values.yaml.gotmpl
+      - mimir/config.yaml.gotmpl
+
+  - name: opentelemetry-collector
+    namespace: observability
+    chart: open-telemetry/opentelemetry-collector
+    version: 0.165.0
+    needs: [ observability/tempo, observability/loki ]     # intra
+    missingFileHandler: Warn
+    labels: { name: opentelemetry-collector, tier: infra, component: traces, env: "{{ $env }}" }
+    values:
+      - opentelemetry-collector/values.yaml.gotmpl
+
+  - name: alloy
+    namespace: observability
+    chart: grafana/alloy
+    version: 1.11.0
+    needs: [ observability/loki ]                          # intra
+    missingFileHandler: Warn
+    labels: { name: alloy, tier: infra, component: logs, env: "{{ $env }}" }
+    values:
+      - alloy/values.yaml.gotmpl
+
+  - name: opensearch
+    namespace: observability
+    chart: opensearch/opensearch
+    version: 3.7.0
+    missingFileHandler: Warn
+    labels: { name: opensearch, tier: infra, component: search, env: "{{ $env }}" }
+    values:
+      - opensearch/values.yaml.gotmpl
+
+  - name: opensearch-dashboards
+    namespace: observability
+    chart: opensearch/opensearch-dashboards
+    version: 3.7.0
+    needs: [ observability/opensearch ]                    # intra
+    missingFileHandler: Warn
+    labels: { name: opensearch-dashboards, tier: infra, component: search, env: "{{ $env }}" }
+    values:
+      - opensearch-dashboards/values.yaml.gotmpl
+
+  - name: grafana
+    namespace: observability
+    chart: grafana/grafana
+    version: 8.15.0
+    needs: [ observability/loki, observability/tempo, observability/opensearch ]   # intra
+    missingFileHandler: Warn
+    labels: { name: grafana, tier: infra, component: metrics, env: "{{ $env }}" }
+    values:
+      - grafana/values.yaml.gotmpl
+      - grafana/datasources.yaml.gotmpl

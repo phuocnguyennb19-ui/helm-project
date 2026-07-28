@@ -1,0 +1,63 @@
+# ============================================================
+# data/ — stateful stores. Deploy sau k8s (cần CRD ServiceMonitor) và TRƯỚC
+# observability (mimir cần minio) + delivery (harbor cần postgres/redis/minio).
+# Cross-domain `needs` (→ kps) đã bỏ; thứ tự do include ở root lo.
+# ============================================================
+bases:
+  - ../environments.yaml
+  - ../repositories.yaml
+environments:
+  dev:     { secrets: [ ../secrets/dev.yaml ] }
+  staging: { secrets: [ ../secrets/staging.yaml ] }
+  prod:    { secrets: [ ../secrets/prod.yaml ] }
+
+---
+{{- $env := .Environment.Name }}
+
+releases:
+  - name: minio
+    namespace: database
+    createNamespace: true
+    chart: minio/minio
+    version: 5.4.0
+    missingFileHandler: Warn
+    labels: { name: minio, tier: infra, component: storage, env: "{{ $env }}" }
+    values:
+      - minio/values.yaml.gotmpl
+
+  - name: postgresql
+    namespace: database
+    chart: bitnami/postgresql
+    version: 16.7.4
+    needs: [ database/minio ]                # intra-domain
+    missingFileHandler: Warn
+    labels: { name: postgresql, tier: infra, component: database, env: "{{ $env }}" }
+    values:
+      - postgresql/values.yaml.gotmpl
+
+  - name: redis
+    namespace: database
+    chart: bitnami/redis
+    version: 20.11.3
+    missingFileHandler: Warn
+    labels: { name: redis, tier: infra, component: cache, env: "{{ $env }}" }
+    values:
+      - redis/values.yaml.gotmpl
+
+  - name: kafka
+    namespace: database
+    chart: bitnami/kafka
+    version: 32.2.10
+    missingFileHandler: Warn
+    labels: { name: kafka, tier: infra, component: streaming, env: "{{ $env }}" }
+    values:
+      - kafka/values.yaml.gotmpl
+
+  - name: clickhouse
+    namespace: database
+    chart: bitnami/clickhouse
+    version: 9.4.4
+    missingFileHandler: Warn
+    labels: { name: clickhouse, tier: infra, component: analytics, env: "{{ $env }}" }
+    values:
+      - clickhouse/values.yaml.gotmpl

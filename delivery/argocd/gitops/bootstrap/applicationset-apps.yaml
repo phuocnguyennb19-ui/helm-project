@@ -22,7 +22,7 @@ spec:
         repoURL: https://github.com/phuocnguyennb19-ui/helm-project.git
         revision: master-v1
         directories:
-          - path: release/argocd/gitops/apps/*
+          - path: delivery/argocd/gitops/apps/*
 
   template:
     metadata:

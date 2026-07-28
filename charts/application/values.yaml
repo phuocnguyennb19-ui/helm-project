@@ -98,6 +98,9 @@ service:
   type: ClusterIP
   port: 80
   targetPort: 8080
+  # annotations: {}            # vd AWS NLB / internal LB annotations
+  # sessionAffinity: ClientIP
+  # loadBalancerClass: ""
 
 # Extra ports exposed on the main container (Prometheus metrics, gRPC, etc.)
 extraPorts: []
@@ -241,3 +244,106 @@ cronjobs: []
 #   startingDeadlineSeconds: 120
 #   restartPolicy: Never
 #   resources: {}
+
+# ============================================================
+# OPTIONAL — pod-spec knobs (default off)
+# ============================================================
+priorityClassName: ""        # vd system-cluster-critical
+runtimeClassName: ""         # vd gvisor
+schedulerName: ""
+hostAliases: []
+# - ip: "10.0.0.10"
+#   hostnames: [ "internal.svc" ]
+dnsPolicy: ""                # ClusterFirst | Default | None
+dnsConfig: {}
+# nameservers: [ ... ]
+# searches: [ ... ]
+# options: [ ... ]
+
+# ============================================================
+# OPTIONAL — platform integrations (default off)
+# Bật đúng thành phần đã có trong platform: Prometheus, KEDA, ESO, Gateway API.
+# ============================================================
+
+# ── Prometheus scrape (kube-prometheus-stack) ──
+# Cần khai 1 extraPorts tên "metrics" để Service expose (xem service.yaml).
+serviceMonitor:
+  enabled: false
+  port: metrics
+  path: /metrics
+  interval: 30s
+  scrapeTimeout: 10s
+  # scheme: http
+  labels:
+    release: kube-prometheus-stack     # để Prometheus Operator nhặt
+  relabelings: []
+  metricRelabelings: []
+
+# ── Per-app alert/recording rules (kube-prometheus-stack) ──
+prometheusRule:
+  enabled: false
+  labels:
+    release: kube-prometheus-stack
+  groups: []
+  # - name: <app>-slo
+  #   rules:
+  #     - alert: HighErrorRate
+  #       expr: sum(rate(http_requests_total{code=~"5.."}[5m])) by (service)
+  #             / sum(rate(http_requests_total[5m])) by (service) > 0.05
+  #       for: 10m
+  #       labels: { severity: critical }
+  #       annotations: { summary: "5xx >5%" }
+
+# ── KEDA event-driven autoscaling (keda) ──
+# ⚠ MUTUALLY EXCLUSIVE với autoscaling.enabled (HPA) — KEDA tự quản HPA.
+keda:
+  enabled: false
+  minReplicaCount: 1
+  maxReplicaCount: 10
+  pollingInterval: 30
+  cooldownPeriod: 300
+  # idleReplicaCount: 0        # scale-to-zero
+  advanced: {}
+  # horizontalPodAutoscalerConfig: { behavior: { ... } }
+  triggers: []
+  # - type: prometheus
+  #   metadata:
+  #     serverAddress: http://kube-prometheus-stack-prometheus.observability.svc:9090
+  #     query: sum(rate(jobs_queued_total{app="<app>"}[2m]))
+  #     threshold: "100"
+  # - type: kafka
+  #   metadata:
+  #     bootstrapServers: kafka.database.svc:9092
+  #     consumerGroup: <group>
+  #     topic: <topic>
+  #     lagThreshold: "50"
+
+# ── External Secrets (external-secrets) — kéo từ Vault/SM → K8s Secret ──
+externalSecret:
+  enabled: false
+  apiVersion: external-secrets.io/v1beta1
+  refreshInterval: 1h
+  secretStoreRef:
+    name: ""                   # ClusterSecretStore/SecretStore đã tạo
+    kind: ClusterSecretStore
+  target:
+    name: ""                   # default = fullname; app nạp qua extraEnvFrom
+    creationPolicy: Owner
+    # template: { ... }
+  data: []
+  # - secretKey: DB_PASSWORD
+  #   remoteRef: { key: prod/app, property: db_password }
+  dataFrom: []
+  # - extract: { key: prod/app }
+
+# ── Gateway API HTTPRoute (kong + gateway-api) — thay Ingress ──
+httpRoute:
+  enabled: false
+  annotations: {}
+  parentRefs: []
+  # - name: platform            # Gateway ở ns infra
+  #   namespace: infra
+  #   sectionName: https
+  hostnames: []
+  # - app.example.com
+  rules: []                     # rỗng = route "/" → service.port

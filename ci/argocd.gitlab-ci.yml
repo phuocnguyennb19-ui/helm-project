@@ -1,5 +1,5 @@
 # ============================================================
-# ARGO CD workflow — GitOps app-tier (release/argocd/gitops/**)
+# ARGO CD workflow — GitOps app-tier (delivery/argocd/gitops/**)
 #
 # Include từ .gitlab-ci.yml gốc:
 #   include: { local: 'ci/argocd.gitlab-ci.yml' }
@@ -8,7 +8,7 @@
 # từng app — CI chỉ (1) validate manifest/values, (2) đảm bảo App-of-Apps root
 # tồn tại, (3) tuỳ chọn `argocd app diff` để review PR.
 #
-# Trigger: thay đổi trong release/argocd/gitops/**.
+# Trigger: thay đổi trong delivery/argocd/gitops/**.
 #
 # CI/CD vars (group-level):
 #   DEPLOY_TOOLS_IMAGE       image có kubectl + helm (+ argocd cli nếu dùng diff)
@@ -19,7 +19,7 @@
 
 .argocd-changes: &argocd-changes
   changes:
-    - release/argocd/gitops/**/*
+    - delivery/argocd/gitops/**/*
     - charts/application/**/*
 
 .argocd-aws-auth: &argocd-aws-auth |
@@ -47,11 +47,11 @@ argocd:validate:
   script:
     - |
       echo "=== 1. Manifest Argo (client dry-run) ==="
-      kubectl apply --dry-run=client -f release/argocd/gitops/root-app.yaml
-      kubectl apply --dry-run=client -R -f release/argocd/gitops/bootstrap/
+      kubectl apply --dry-run=client -f delivery/argocd/gitops/root-app.yaml
+      kubectl apply --dry-run=client -R -f delivery/argocd/gitops/bootstrap/
 
       echo "=== 2. Render chart application với mỗi values app ==="
-      for v in release/argocd/gitops/apps/*/values.yaml; do
+      for v in delivery/argocd/gitops/apps/*/values.yaml; do
         app=$(basename "$(dirname "$v")")
         echo "--- $app ---"
         helm template "$app" charts/application -f "$v" > /dev/null
@@ -74,7 +74,7 @@ argocd:diff:
         echo "[SKIP] chưa cấu hình ARGOCD_SERVER/ARGOCD_AUTH_TOKEN"; exit 0
       fi
       export ARGOCD_SERVER ARGOCD_AUTH_TOKEN
-      for app in $(ls -d release/argocd/gitops/apps/*/ | xargs -n1 basename); do
+      for app in $(ls -d delivery/argocd/gitops/apps/*/ | xargs -n1 basename); do
         echo "=== argocd app diff $app ==="
         argocd app diff "$app" --revision "$CI_COMMIT_SHA" || true
       done
@@ -94,7 +94,7 @@ argocd:bootstrap:
     - *argocd-eks-kubeconfig
   script:
     - echo "[INFO] apply App-of-Apps root (idempotent)"
-    - kubectl apply -f release/argocd/gitops/root-app.yaml
+    - kubectl apply -f delivery/argocd/gitops/root-app.yaml
     - kubectl -n infra get applications.argoproj.io
   environment: { name: prod/argocd }
   rules:

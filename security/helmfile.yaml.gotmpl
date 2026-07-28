@@ -1,0 +1,74 @@
+# ============================================================
+# security/ — secrets (vault/ESO/sealed) + policy (kyverno) + scan (trivy) +
+# runtime threat (falco). Deploy sau observability (falco → loki). Cross-domain
+# `needs` (→ kps, → loki) đã bỏ; thứ tự do include lo.
+# ============================================================
+bases:
+  - ../environments.yaml
+  - ../repositories.yaml
+environments:
+  dev:     { secrets: [ ../secrets/dev.yaml ] }
+  staging: { secrets: [ ../secrets/staging.yaml ] }
+  prod:    { secrets: [ ../secrets/prod.yaml ] }
+
+---
+{{- $env := .Environment.Name }}
+
+releases:
+  - name: vault
+    namespace: vault
+    createNamespace: true
+    chart: hashicorp/vault
+    version: 0.30.0
+    missingFileHandler: Warn
+    labels: { name: vault, tier: infra, component: secrets, env: "{{ $env }}" }
+    values:
+      - vault/values.yaml.gotmpl
+
+  - name: external-secrets
+    namespace: infra
+    chart: external-secrets/external-secrets
+    version: 2.8.0
+    missingFileHandler: Warn
+    labels: { name: external-secrets, tier: infra, component: secrets, env: "{{ $env }}" }
+    values:
+      - external-secrets/values.yaml.gotmpl
+
+  - name: sealed-secrets
+    namespace: infra
+    chart: sealed-secrets/sealed-secrets
+    version: 2.17.0
+    missingFileHandler: Warn
+    labels: { name: sealed-secrets, tier: infra, component: secrets, env: "{{ $env }}" }
+    values:
+      - sealed-secrets/values.yaml.gotmpl
+
+  - name: kyverno
+    namespace: infra
+    chart: kyverno/kyverno
+    version: 3.8.2
+    missingFileHandler: Warn
+    labels: { name: kyverno, tier: infra, component: policy, env: "{{ $env }}" }
+    values:
+      - kyverno/values.yaml.gotmpl
+
+  - name: trivy-operator
+    namespace: trivy-system
+    createNamespace: true
+    chart: aqua/trivy-operator
+    version: 0.34.0
+    missingFileHandler: Warn
+    labels: { name: trivy-operator, tier: infra, component: security, env: "{{ $env }}" }
+    values:
+      - trivy-operator/values.yaml.gotmpl
+
+  - name: falco
+    namespace: falco
+    createNamespace: true
+    chart: falcosecurity/falco
+    version: 6.0.0
+    # falco → loki (observability) thoả bằng thứ tự include
+    missingFileHandler: Warn
+    labels: { name: falco, tier: infra, component: security, env: "{{ $env }}" }
+    values:
+      - falco/values.yaml.gotmpl

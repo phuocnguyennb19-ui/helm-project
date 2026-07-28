@@ -1,0 +1,58 @@
+# ============================================================
+# apps/ — app-tier (chart charts/application). Deploy CUỐI (cần infra/ingress +
+# k8s/metrics-server). Cross-domain `needs` đã bỏ; thứ tự do include lo.
+#
+# GitOps: nếu để Argo CD quản app-tier (delivery/argocd/gitops), có thể set
+# các release ở đây `installed: false` để tránh helmfile + Argo cùng quản.
+#
+# Mỗi app khai trong $apps:
+#   hasEnv    = có env.yaml (ConfigMap) + per-env override <svc>/<env>.yaml
+#   hasSecret = có secret.yaml.gotmpl map .Values.secrets.<name>.* (SOPS)
+# ============================================================
+bases:
+  - ../environments.yaml
+  - ../repositories.yaml
+environments:
+  dev:     { secrets: [ ../secrets/dev.yaml ] }
+  staging: { secrets: [ ../secrets/staging.yaml ] }
+  prod:    { secrets: [ ../secrets/prod.yaml ] }
+
+---
+{{- $env := .Environment.Name }}
+
+{{/* App chart: local (CHART_PATH) khi dev, OCI khi CI/prod */}}
+{{- $localChart := env "CHART_PATH" }}
+{{- $appChart   := $localChart | default "oci://registry.gitlab.com/myorg/helm-project-v2/charts/application" }}
+{{- $appVersion := env "CHART_VERSION" | default "1.0.0" }}
+
+releases:
+  {{- $apps := list
+      (dict "name" "be-payment"      "tier" "backend" "hasEnv" true  "hasSecret" true)
+      (dict "name" "be-user"         "tier" "backend" "hasEnv" false "hasSecret" false)
+      (dict "name" "be-notification" "tier" "backend" "hasEnv" false "hasSecret" false)
+      (dict "name" "kong-ingress"    "tier" "infra"   "hasEnv" false "hasSecret" false)
+  }}
+
+  {{- range $app := $apps }}
+  - name: {{ $app.name }}
+    namespace: {{ $env }}
+    createNamespace: true
+    chart: {{ $appChart }}
+    {{- if not $localChart }}
+    version: {{ $appVersion }}
+    {{- end }}
+    # cần infra/ingress-nginx (+ k8s/metrics-server cho backend) — thoả bằng include order
+    missingFileHandler: Warn
+    labels: { name: {{ $app.name }}, tier: {{ $app.tier }}, env: "{{ $env }}" }
+    values:
+      - common/common.yaml.gotmpl
+      - common/{{ $env }}.yaml.gotmpl
+      - {{ $app.name }}/values.yaml.gotmpl
+      {{- if $app.hasEnv }}
+      - {{ $app.name }}/env.yaml
+      - {{ $app.name }}/{{ $env }}.yaml
+      {{- end }}
+      {{- if $app.hasSecret }}
+      - {{ $app.name }}/secret.yaml.gotmpl
+      {{- end }}
+  {{- end }}

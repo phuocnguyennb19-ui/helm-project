@@ -19,7 +19,7 @@ spec:
   source:
     repoURL: https://github.com/phuocnguyennb19-ui/helm-project.git
     targetRevision: master-v1
-    path: release/argocd/gitops/bootstrap
+    path: delivery/argocd/gitops/bootstrap
     directory:
       recurse: true
   destination:

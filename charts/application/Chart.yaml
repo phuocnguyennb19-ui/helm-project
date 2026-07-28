@@ -2,7 +2,9 @@ apiVersion: v2
 name: application
 description: A generic Helm chart for deploying applications on Kubernetes
 type: application
-version: 1.0.0
+# 1.1.0 — optional templates: ServiceMonitor, PrometheusRule, KEDA ScaledObject,
+# ExternalSecret, Gateway API HTTPRoute + pod-spec knobs (all default off).
+version: 1.1.0
 appVersion: "1.0.0"
 keywords:
   - application

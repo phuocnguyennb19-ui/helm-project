@@ -1,0 +1,50 @@
+# ============================================================
+# delivery/ — GitOps (argocd) + backup (velero) + registry (harbor).
+# Deploy sau data + infra (harbor cần postgres/redis/minio + ingress).
+# Cross-domain `needs` đã bỏ; thứ tự do include lo.
+#
+# argocd GitOps manifests (Application/AppProject) ở delivery/argocd/gitops/
+# — apply qua root-app (App-of-Apps), KHÔNG qua helmfile.
+# ============================================================
+bases:
+  - ../environments.yaml
+  - ../repositories.yaml
+environments:
+  dev:     { secrets: [ ../secrets/dev.yaml ] }
+  staging: { secrets: [ ../secrets/staging.yaml ] }
+  prod:    { secrets: [ ../secrets/prod.yaml ] }
+
+---
+{{- $env := .Environment.Name }}
+
+releases:
+  - name: argocd
+    namespace: infra
+    createNamespace: true
+    chart: argo/argo-cd
+    version: 7.8.0
+    missingFileHandler: Warn
+    labels: { name: argocd, tier: infra, component: delivery, env: "{{ $env }}" }
+    values:
+      - argocd/values.yaml.gotmpl
+
+  - name: velero
+    namespace: velero
+    createNamespace: true
+    chart: vmware-tanzu/velero
+    version: 12.1.0
+    missingFileHandler: Warn
+    labels: { name: velero, tier: infra, component: backup, env: "{{ $env }}" }
+    values:
+      - velero/values.yaml.gotmpl
+
+  - name: harbor
+    namespace: harbor
+    createNamespace: true
+    chart: harbor/harbor
+    version: 1.17.0
+    # cần database/{postgresql,redis,minio} + infra/ingress-nginx — thoả bằng include order
+    missingFileHandler: Warn
+    labels: { name: harbor, tier: infra, component: registry, env: "{{ $env }}" }
+    values:
+      - harbor/values.yaml.gotmpl
