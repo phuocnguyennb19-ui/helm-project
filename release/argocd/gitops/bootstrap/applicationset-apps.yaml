@@ -1,0 +1,60 @@
+# ============================================================
+# ApplicationSet — sinh 1 Application cho MỖI thư mục trong apps/*.
+# Thêm app mới = tạo apps/<tên>/values.yaml rồi commit. Không phải sửa gì ở đây.
+#
+# Mỗi Application dùng MULTI-SOURCE:
+#   1) OCI Helm chart charts/application (đóng gói sẵn, versioned)
+#   2) values.yaml plain trong git (ref: values) — argocd render native, KHÔNG
+#      cần helmfile/gotmpl/SOPS. (Secret app dùng ESO/SealedSecrets, không nhét
+#      vào values này.)
+# ============================================================
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: platform-apps
+  namespace: infra
+spec:
+  goTemplate: true
+  goTemplateOptions: ["missingkey=error"]
+
+  generators:
+    - git:
+        repoURL: https://gitlab.com/myorg/helm-project-v2.git   # <GIT_REPO>
+        revision: main
+        directories:
+          - path: release/argocd/gitops/apps/*
+
+  template:
+    metadata:
+      name: '{{.path.basename}}'
+      namespace: infra
+      labels:
+        app.kubernetes.io/part-of: platform
+    spec:
+      project: platform
+      sources:
+        # (1) chart OCI — bump version có kiểm soát ở đây
+        - repoURL: registry.gitlab.com/myorg/helm-project-v2/charts   # <OCI registry>
+          chart: application
+          targetRevision: 1.0.0
+          helm:
+            releaseName: '{{.path.basename}}'
+            valueFiles:
+              - '$values/{{.path.path}}/values.yaml'
+        # (2) values plain trong git — ref "values" để source (1) tham chiếu
+        - repoURL: https://gitlab.com/myorg/helm-project-v2.git       # <GIT_REPO>
+          targetRevision: main
+          ref: values
+      destination:
+        server: https://kubernetes.default.svc
+        namespace: dev                    # đổi theo env; xem README (multi-env)
+      syncPolicy:
+        automated:
+          prune: true
+          selfHeal: true
+        syncOptions:
+          - CreateNamespace=true
+          - ApplyOutOfSyncOnly=true
+        retry:
+          limit: 3
+          backoff: { duration: 15s, factor: 2, maxDuration: 3m }

@@ -1,0 +1,232 @@
+# ============================================================
+# Grafana — Dashboards & Datasource Hub (PROD-HARDENED)
+# Chart: grafana/grafana (Chart v8, Grafana 11.x)
+#
+# Standalone release running in namespace `observability` alongside
+# Loki, Tempo, OpenSearch, and Prometheus.
+#
+# Metrics ↔ Logs ↔ Traces Correlation:
+#   Prometheus (metrics) ← kube-prometheus-stack-prometheus
+#   Loki       (logs)    ← loki-gateway         (derivedFields → Tempo)
+#   Tempo      (traces)  ← tempo:3100           (traces → logs & metrics)
+#   OpenSearch (search)  ← opensearch-cluster-master:9200
+#
+# Secrets — mapped from SOPS env secrets (secrets/<env>.yaml, age; no AWS):
+#   .Values.secrets.grafana.{username,password,secretKey}  → this file
+#   .Values.secrets.opensearch.password                    → datasources.yaml.gotmpl
+# ============================================================
+{{- $env := .Environment.Name }}
+{{- $g   := .Values }}
+{{- $sc  := $g.storageClass }}
+{{- $ns        := $g.namespace            | default "observability" }}
+{{- $ingressNs := dig "ingressNamespace"    "infra"         $g }}
+{{- $monNs     := dig "monitoringNamespace" "observability" $g }}
+{{- $isProd := eq $env "prod" }}
+{{- $isDev  := eq $env "dev" }}
+
+{{- $size := dict
+  "dev"     (dict "storage" "5Gi"  "cpuReq" "100m" "memReq" "128Mi" "cpuLim" "500m" "memLim" "256Mi")
+  "staging" (dict "storage" "5Gi"  "cpuReq" "100m" "memReq" "256Mi" "cpuLim" "500m" "memLim" "512Mi")
+  "prod"    (dict "storage" "10Gi" "cpuReq" "250m" "memReq" "512Mi" "cpuLim" "1"    "memLim" "1Gi")
+}}
+{{- $c := index $size $env }}
+
+fullnameOverride: grafana
+
+# Single writable replica using SQLite on PVC (RWO).
+# For High Availability, configure an external database in grafana.ini.
+replicas: 1
+
+image:
+  repository: grafana/grafana
+  tag: "11.6.1"
+  pullPolicy: IfNotPresent
+
+resources:
+  requests: { cpu: {{ $c.cpuReq }}, memory: {{ $c.memReq }} }
+  limits:   { cpu: {{ $c.cpuLim }}, memory: {{ $c.memLim }} }
+
+# ── Pod / Container Security (PSS: Restricted) ─────────────
+securityContext:
+  runAsNonRoot: true
+  runAsUser: 472
+  runAsGroup: 472
+  fsGroup: 472
+  seccompProfile:
+    type: RuntimeDefault
+
+containerSecurityContext:
+  allowPrivilegeEscalation: false
+  runAsNonRoot: true
+  readOnlyRootFilesystem: false
+  capabilities:
+    drop: [ ALL ]
+  seccompProfile:
+    type: RuntimeDefault
+
+# ── ServiceAccount & RBAC ────────────────────────────────────
+serviceAccount:
+  create: true
+  autoMount: true
+
+rbac:
+  create: true
+  pspEnabled: false
+  namespaced: true
+
+# ── Admin credentials + signing key (mapped from SOPS env secrets) ──
+# Values come from secrets/<env>.yaml via .Values.secrets.grafana.*; the
+# chart renders them into the `grafana` Secret. No AWS/ESO for local.
+# (AWS later: switch to admin.existingSecret + an ESO ExternalSecret that
+#  populates the same keys — see external-secrets/example-secretstore.yaml.)
+adminUser:     {{ .Values.secrets.grafana.username  | quote }}
+adminPassword: {{ .Values.secrets.grafana.password  | quote }}
+
+envRenderSecret:
+  # Session/cookie signing key — stable & shared across replicas/restarts.
+  GF_SECURITY_SECRET_KEY: {{ .Values.secrets.grafana.secretKey | quote }}
+
+# ── Persistence ─────────────────────────────────────────────
+persistence:
+  enabled: true
+  size: {{ $c.storage }}
+  accessModes: ["ReadWriteOnce"]
+  {{- if $sc }}
+  storageClassName: {{ $sc }}
+  {{- end }}
+
+# ── App Hardening (grafana.ini) ─────────────────────────────
+grafana.ini:
+  server:
+    root_url: "https://grafana.{{ $g.ingressDomain }}"
+  analytics:
+    reporting_enabled: false
+    check_for_updates: false
+  snapshots:
+    external_enabled: false
+  users:
+    allow_sign_up: false
+    default_theme: dark
+  auth.anonymous:
+    enabled: false
+  security:
+    disable_gravatar: true
+    x_content_type_options: true
+    x_xss_protection: true
+    content_security_policy: true
+{{- if not $isDev }}
+    cookie_secure: true
+    cookie_samesite: strict
+    strict_transport_security: true
+    strict_transport_security_max_age_seconds: 31536000
+{{- end }}
+  log:
+    mode: console
+
+# ── Datasources ─────────────────────────────────────────────
+# Provisioned datasources (+ the OpenSearch plugin & secret mount they
+# require) live in a dedicated file, merged by the release:
+#   grafana/datasources.yaml.gotmpl
+
+# ── Sidecars ────────────────────────────────────────────────
+sidecar:
+  dashboards:
+    enabled: true
+    label: grafana_dashboard
+    searchNamespace: {{ $ns }}
+    folderAnnotation: grafana_folder
+    provider:
+      foldersFromFilesStructure: true
+  datasources:
+    enabled: true
+    label: grafana_datasource
+    searchNamespace: {{ $ns }}
+  securityContext:
+    allowPrivilegeEscalation: false
+    runAsNonRoot: true
+    capabilities:
+      drop: [ ALL ]
+    seccompProfile:
+      type: RuntimeDefault
+
+# ── ServiceMonitor ──────────────────────────────────────────
+serviceMonitor:
+  enabled: true
+  labels:
+    release: kube-prometheus-stack
+
+# ── High Availability & Scheduling (Prod) ───────────────────
+{{- if $isProd }}
+podDisruptionBudget:
+  maxUnavailable: 1
+affinity:
+  podAntiAffinity:
+    preferredDuringSchedulingIgnoredDuringExecution:
+      - weight: 100
+        podAffinityTerm:
+          topologyKey: kubernetes.io/hostname
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: grafana
+{{- end }}
+
+# ── Ingress ─────────────────────────────────────────────────
+ingress:
+  enabled: true
+  ingressClassName: {{ $g.ingressClass }}
+  annotations:
+    nginx.ingress.kubernetes.io/ssl-redirect: {{ $isDev | ternary "\"false\"" "\"true\"" }}
+    nginx.ingress.kubernetes.io/force-ssl-redirect: {{ $isDev | ternary "\"false\"" "\"true\"" }}
+  hosts:
+    - grafana.{{ $g.ingressDomain }}
+  {{- if not $isDev }}
+  tls:
+    - secretName: grafana-tls
+      hosts: [ "grafana.{{ $g.ingressDomain }}" ]
+  {{- end }}
+
+# ── Network Policy (Prod) ───────────────────────────────────
+{{- if $isProd }}
+extraObjects:
+  - apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: grafana
+    spec:
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: grafana
+      policyTypes: [ Ingress, Egress ]
+      ingress:
+        - from:
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: {{ $ingressNs }}
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: {{ $monNs }}
+            - podSelector: {}
+          ports:
+            - { protocol: TCP, port: 3000 }
+      egress:
+        - to:
+            - namespaceSelector: {}
+          ports:
+            - { protocol: UDP, port: 53 }
+            - { protocol: TCP, port: 53 }
+        - to:
+            - podSelector: {}
+        - to:
+            - ipBlock: { cidr: 0.0.0.0/0 }
+          ports:
+            - { protocol: TCP, port: 5432 }
+            - { protocol: TCP, port: 443 }
+{{- end }}
+
+# ── Unused Features ─────────────────────────────────────────
+imageRenderer:
+  enabled: false
+testFramework:
+  enabled: false
+dashboardProviders: {}
+dashboards: {}

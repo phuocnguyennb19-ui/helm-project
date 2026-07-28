@@ -1,6 +1,0 @@
-# apps/kafka-ui/staging.yaml
-yamlApplicationConfig:
-  kafka:
-    clusters:
-      - name: local
-        bootstrapServers: kafka-cp-kafka.staging.svc.cluster.local:9092

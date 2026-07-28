@@ -1,0 +1,82 @@
+# ============================================================
+# Tempo — distributed trace storage
+# Chart: grafana/tempo  (single-binary Tempo)
+#
+# Receives OTLP from the OpenTelemetry Collector, stores traces,
+# and serves them to Grafana (the "Tempo" datasource) at
+# http://tempo.<ns>.svc.<domain>:3100
+#
+# dev/staging → filesystem PVC. prod → S3 object store (durable).
+# For very high trace volume switch to the `tempo-distributed`
+# chart; the single-binary chart covers small/medium fine.
+# ============================================================
+{{- $env := .Environment.Name }}
+{{- $g   := .Values }}
+{{- $sc  := $g.storageClass }}
+
+{{- $size := dict
+  "dev"     (dict "storage" "10Gi" "retention" "48h"  "cpuReq" "100m" "memReq" "256Mi" "cpuLim" "500m" "memLim" "512Mi" "s3" false)
+  "staging" (dict "storage" "20Gi" "retention" "168h" "cpuReq" "200m" "memReq" "512Mi" "cpuLim" "1"    "memLim" "1Gi"   "s3" false)
+  "prod"    (dict "storage" "30Gi" "retention" "336h" "cpuReq" "500m" "memReq" "1Gi"   "cpuLim" "2"    "memLim" "2Gi"   "s3" true)
+}}
+{{- $c := index $size $env }}
+
+fullnameOverride: tempo
+
+tempo:
+  retention: {{ $c.retention }}
+
+  resources:
+    requests: { cpu: {{ $c.cpuReq }}, memory: {{ $c.memReq }} }
+    limits:   { cpu: {{ $c.cpuLim }}, memory: {{ $c.memLim }} }
+
+  # OTLP receivers (gRPC 4317 / HTTP 4318) — the OTel Collector
+  # forwards spans here.
+  receivers:
+    otlp:
+      protocols:
+        grpc:
+          endpoint: 0.0.0.0:4317
+        http:
+          endpoint: 0.0.0.0:4318
+
+  # Generate RED metrics + service-graph metrics from spans and push
+  # to Prometheus (via the metrics-generator remote_write).
+  metricsGenerator:
+    enabled: true
+    remoteWriteUrl: http://kube-prometheus-stack-prometheus.{{ $g.namespace }}.svc.{{ $g.clusterDomain }}:9090/api/v1/write
+
+  storage:
+    trace:
+{{- if $c.s3 }}
+      backend: s3
+      s3:
+        bucket: tempo-traces-{{ $env }}
+        region: ap-southeast-1
+        endpoint: s3.ap-southeast-1.amazonaws.com
+        # Prefer IRSA/Workload Identity; inject static keys via SOPS secret only if unavoidable.
+{{- else }}
+      backend: local
+      local:
+        path: /var/tempo/traces
+{{- end }}
+
+# Prometheus must accept remote_write from the metrics-generator.
+# (kube-prometheus-stack sets enableRemoteWriteReceiver — see note in README.)
+
+persistence:
+  enabled: true
+  size: {{ $c.storage }}
+  accessModes: ["ReadWriteOnce"]
+  {{- if $sc }}
+  storageClass: {{ $sc }}
+  {{- end }}
+
+# Scrape Tempo's own metrics via a ServiceMonitor.
+serviceMonitor:
+  enabled: true
+
+securityContext:
+  runAsNonRoot: true
+  runAsUser: 1000
+  fsGroup: 1000

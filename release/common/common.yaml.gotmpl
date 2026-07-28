@@ -1,0 +1,54 @@
+# ============================================================
+# Baseline values shared across ALL environments and services.
+# Env-specific files (dev/staging/prod.yaml.gotmpl) override these.
+# ============================================================
+
+global:
+  # Empty here — each environment file MUST set the correct registry.
+  # Leaving this as a prod registry default would cause dev/staging to
+  # silently pull prod images when the env override file is missing.
+  imageRegistry: ""
+
+serviceAccount:
+  create: true
+  automountServiceAccountToken: false
+
+# Hardened pod security context — services that need relaxed settings
+# must explicitly override per-key in their own values file.
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  fsGroup: 10001
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  runAsNonRoot: true
+  runAsUser: 10001
+  capabilities:
+    drop:
+      - ALL
+
+# Default NetworkPolicy — allows ingress from the ingress controller only.
+# Production and staging override this with tighter egress rules.
+networkPolicy:
+  enabled: true
+  ingress:
+    enabled: true
+    fromIngressNamespace: "infra"
+
+# Shared tmp volume — required because securityContext.readOnlyRootFilesystem: true
+# prevents writing to the container FS. /tmp must be an in-memory volume.
+# Use name "tmp" consistently across all service files (list replace, not merge).
+extraVolumes:
+  - name: tmp
+    emptyDir:
+      medium: Memory
+      sizeLimit: 128Mi
+
+extraVolumeMounts:
+  - name: tmp
+    mountPath: /tmp

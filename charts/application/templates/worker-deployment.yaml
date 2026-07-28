@@ -1,0 +1,194 @@
+{{- range .Values.workers }}
+{{- if .enabled }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "application.fullname" $ }}-{{ .name }}
+  namespace: {{ include "application.namespace" $ }}
+  labels:
+    {{- include "application.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: worker
+    app.kubernetes.io/worker: {{ .name }}
+  {{- with $.Values.commonAnnotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- if not (and .autoscaling .autoscaling.enabled) }}
+  replicas: {{ .replicaCount | default 1 }}
+  {{- end }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      {{- include "application.selectorLabels" $ | nindent 6 }}
+      app.kubernetes.io/worker: {{ .name }}
+  template:
+    metadata:
+      annotations:
+        {{- include "application.checksumAnnotations" $ | nindent 8 }}
+        {{- with .podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      labels:
+        {{- include "application.selectorLabels" $ | nindent 8 }}
+        app.kubernetes.io/component: worker
+        app.kubernetes.io/worker: {{ .name }}
+        {{- with $.Values.commonLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+        {{- with $.Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      {{- with $.Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      serviceAccountName: {{ include "application.serviceAccountName" $ }}
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: {{ $.Values.terminationGracePeriodSeconds | default 30 }}
+      {{- with $.Values.podSecurityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: {{ .name }}
+          image: {{ include "application.image" $ }}
+          imagePullPolicy: {{ $.Values.image.pullPolicy | default "IfNotPresent" }}
+          {{- with .command }}
+          command:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .args }}
+          args:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with $.Values.securityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with $.Values.env }}
+          env:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- $hasEnvFrom := or (and $.Values.configmap $.Values.configmap.enabled) (and $.Values.secret $.Values.secret.enabled) $.Values.extraEnvFrom }}
+          {{- if $hasEnvFrom }}
+          envFrom:
+            {{- if and $.Values.configmap $.Values.configmap.enabled }}
+            - configMapRef:
+                name: {{ include "application.configmapName" $ }}
+            {{- end }}
+            {{- if and $.Values.secret $.Values.secret.enabled }}
+            - secretRef:
+                name: {{ include "application.secretName" $ }}
+            {{- end }}
+            {{- with $.Values.extraEnvFrom }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- end }}
+          {{- with .resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- if and .probes .probes.liveness (not (empty .probes.liveness)) }}
+          livenessProbe:
+            {{- toYaml .probes.liveness | nindent 12 }}
+          {{- end }}
+          {{- if and .probes .probes.readiness (not (empty .probes.readiness)) }}
+          readinessProbe:
+            {{- toYaml .probes.readiness | nindent 12 }}
+          {{- end }}
+          {{- with $.Values.lifecycle }}
+          lifecycle:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with $.Values.extraVolumeMounts }}
+          volumeMounts:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+      {{- with $.Values.extraVolumes }}
+      volumes:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $.Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $.Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $.Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+
+{{- if and .autoscaling .autoscaling.enabled }}
+---
+apiVersion: {{ include "application.hpa.apiVersion" $ }}
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ include "application.fullname" $ }}-{{ .name }}
+  namespace: {{ include "application.namespace" $ }}
+  labels:
+    {{- include "application.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: worker
+    app.kubernetes.io/worker: {{ .name }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ include "application.fullname" $ }}-{{ .name }}
+  minReplicas: {{ .autoscaling.minReplicas | default 1 }}
+  maxReplicas: {{ .autoscaling.maxReplicas | default 5 }}
+  metrics:
+    {{- if .autoscaling.targetCPUUtilizationPercentage }}
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ .autoscaling.targetCPUUtilizationPercentage }}
+    {{- end }}
+    {{- if .autoscaling.targetMemoryUtilizationPercentage }}
+    - type: Resource
+      resource:
+        name: memory
+        target:
+          type: Utilization
+          averageUtilization: {{ .autoscaling.targetMemoryUtilizationPercentage }}
+    {{- end }}
+{{- end }}
+
+{{- if and .podDisruptionBudget .podDisruptionBudget.enabled }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "application.fullname" $ }}-{{ .name }}
+  namespace: {{ include "application.namespace" $ }}
+  labels:
+    {{- include "application.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: worker
+    app.kubernetes.io/worker: {{ .name }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "application.selectorLabels" $ | nindent 6 }}
+      app.kubernetes.io/worker: {{ .name }}
+  {{- if .podDisruptionBudget.minAvailable }}
+  minAvailable: {{ .podDisruptionBudget.minAvailable }}
+  {{- else if .podDisruptionBudget.maxUnavailable }}
+  maxUnavailable: {{ .podDisruptionBudget.maxUnavailable }}
+  {{- else }}
+  minAvailable: 1
+  {{- end }}
+{{- end }}
+
+{{- end }}
+{{- end }}

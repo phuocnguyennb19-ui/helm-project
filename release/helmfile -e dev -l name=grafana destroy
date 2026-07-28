@@ -1,0 +1,45 @@
+helmfile -e dev -l name=grafana destroy
+
+cd release && export ENV=dev CHART_PATH=../charts/application
+
+# a) gọn nhất — tạo tất cả kèm PSA đúng chuẩn:
+kubectl apply -f release/bootstrap/namespaces.yaml
+
+# b) tạo tay từng ns (ví dụ observability, đặt PSA privileged vì có node-exporter):
+kubectl create ns observability
+kubectl label ns observability \
+  pod-security.kubernetes.io/enforce=privileged \
+  pod-security.kubernetes.io/warn=baseline --overwrite
+
+
+# BƯỚC 1 — luôn trước tiên (CRDs)
+helmfile -e $ENV -l name=kube-prometheus-stack sync
+
+# BƯỚC 2 — sau đó tool nào cũng được, riêng lẻ, thứ tự tuỳ ý:
+helmfile -e $ENV -l name=metrics-server sync
+helmfile -e $ENV -l name=cert-manager   sync
+helmfile -e $ENV -l name=reloader       sync
+helmfile -e $ENV -l name=loki           sync
+# ... (bảng đầy đủ 21 tool: DEPLOY-BY-SELECTOR.md)
+
+
+helmfile -n observability --selector=name=tempo sync
+
+helmfile -n infras -e prod --selector=name=grafana sync
+
+
+kubectl apply -f bootstrap/namespaces.yaml      # tạo infra + database (PSA)
+helmfile -e dev diff                                    # review trước
+helmfile -e dev sync
+kubectl apply -f bootstrap/network-policies.yaml
+
+
+# --include-needs: sync tool + tự kéo theo mọi needs chưa có
+helmfile -e dev -l name=loki sync --include-needs
+
+
+helmfile -e dev -l name=tempo  sync 
+
+ export SOPS_AGE_KEY="$(cat ~/.config/sops/age/keys.txt | grep AGE-SECRET-KEY)"
+
+ alias kl='kubectl logs'

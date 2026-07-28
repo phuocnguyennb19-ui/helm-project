@@ -1,6 +1,0 @@
-# apps/kafka-ui/dev.yaml
-yamlApplicationConfig:
-  kafka:
-    clusters:
-      - name: local
-        bootstrapServers: kafka-cp-kafka.dev.svc.cluster.local:9092

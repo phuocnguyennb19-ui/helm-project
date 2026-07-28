@@ -1,0 +1,130 @@
+# ============================================================
+# Zero-trust NetworkPolicies for infra "leaf" namespaces.
+# Apply AFTER namespaces + AFTER the stack is up:
+#   kubectl apply -f infra/bootstrap/network-policies.yaml
+#
+# Model: default-deny INGRESS, allow only:
+#   - traffic within the same namespace
+#   - from observability (Prometheus scraping metrics)
+#   - from infra (ingress-nginx UIs: Grafana, etc.)
+# EGRESS is intentionally left OPEN (phase 1). Restrict egress later
+# once flows are mapped (S3, ACME, Git, cloud APIs...).
+#
+# ⚠️ The `infra` namespace is NOT given a default-deny policy: it hosts
+# admission/conversion webhooks (cert-manager, external-secrets, kyverno,
+# ingress-nginx) whose calls from the API server would be dropped by
+# default-deny, breaking the cluster. It also now co-hosts argocd, which
+# therefore loses the per-namespace isolation it had when it lived alone.
+# Harden `infra` separately with API-server-aware allow rules before
+# treating it as isolated.
+# ============================================================
+
+# ── observability ───────────────────────────────────────────
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: observability
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-baseline-ingress
+  namespace: observability
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {}                     # same namespace
+        - namespaceSelector:                  # Prometheus scrape / cross-tool
+            matchLabels:
+              kubernetes.io/metadata.name: observability
+        - namespaceSelector:                  # Grafana UI via ingress-nginx (in infra)
+            matchLabels:
+              kubernetes.io/metadata.name: infra
+---
+# ── velero ───────────────────────────────────────────────────
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: velero
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-metrics-ingress
+  namespace: velero
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: observability
+---
+# ── trivy-system ─────────────────────────────────────────────
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: trivy-system
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-metrics-ingress
+  namespace: trivy-system
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: observability
+---
+# ── database ─────────────────────────────────────────────────
+# Reserved namespace: default-deny + metrics scrape only. When a data
+# store lands here, ADD an allow rule for the application namespace(s)
+# (env-named: dev/staging/prod) — otherwise apps cannot reach the DB.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: database
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-metrics-ingress
+  namespace: database
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {}                     # intra-namespace (replication)
+        - namespaceSelector:                  # Prometheus exporter scrape
+            matchLabels:
+              kubernetes.io/metadata.name: observability
+    # TODO: add the application namespace once app→db access is needed, e.g.
+    #     - namespaceSelector:
+    #         matchLabels:
+    #           kubernetes.io/metadata.name: prod

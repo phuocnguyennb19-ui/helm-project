@@ -1,0 +1,130 @@
+# ============================================================
+# HashiCorp Vault — secrets management / dynamic secrets / PKI / transit
+# Chart: hashicorp/vault · ns `vault`
+#
+# Topology:
+#   dev/staging → HA Raft, 1 replica (integrated storage, still real Vault —
+#                 NOT `-dev` mode, so data persists)
+#   prod        → HA Raft, 3 replicas, anti-affinity, auto-unseal
+#
+# Unsealing (NEVER store unseal keys in git):
+#   dev/staging → manual `vault operator init` + `unseal` (documented in README)
+#   prod        → auto-unseal via AWS KMS / GCP KMS / Vault transit. Configure
+#                 the `seal "awskms"` stanza below with an IRSA-annotated SA.
+#
+# Integrations:
+#   - External Secrets Operator (already deployed) reads from Vault via a
+#     SecretStore (see external-secrets/example-secretstore.yaml).
+#   - Vault Agent Injector mutates pods to fetch secrets (enabled in prod).
+#
+# What lives where:
+#   values.yaml.gotmpl → HA/raft, seal config, injector, ingress, metrics
+#   Secret             → NONE at deploy time; Vault is the secret source of truth
+#   config/            → server HCL via `server.ha.raft.config` (below)
+# ============================================================
+{{- $env    := .Environment.Name }}
+{{- $g      := .Values }}
+{{- $sc     := $g.storageClass }}
+{{- $isProd := eq $env "prod" }}
+{{- $isDev  := eq $env "dev" }}
+
+{{- $size := dict
+  "dev"     (dict "replicas" 1 "storage" "5Gi"  "cpuReq" "100m" "memReq" "256Mi" "cpuLim" "500m" "memLim" "512Mi")
+  "staging" (dict "replicas" 1 "storage" "8Gi"  "cpuReq" "250m" "memReq" "512Mi" "cpuLim" "1"    "memLim" "1Gi")
+  "prod"    (dict "replicas" 3 "storage" "20Gi" "cpuReq" "500m" "memReq" "1Gi"   "cpuLim" "2"    "memLim" "2Gi")
+}}
+{{- $c := index $size $env }}
+
+global:
+  tlsDisable: {{ $isDev }}             # dev: in-cluster http; staging/prod: TLS (see README)
+
+injector:
+  enabled: {{ $isProd }}              # Agent Injector only where apps consume it
+  metrics:
+    enabled: true
+  resources:
+    requests: { cpu: 50m, memory: 128Mi }
+    limits:   { cpu: 250m, memory: 256Mi }
+
+server:
+  image:
+    repository: hashicorp/vault
+    tag: "1.19.0"
+
+  resources:
+    requests: { cpu: {{ $c.cpuReq }}, memory: {{ $c.memReq }} }
+    limits:   { cpu: {{ $c.cpuLim }}, memory: {{ $c.memLim }} }
+
+  dataStorage:
+    enabled: true
+    size: {{ $c.storage }}
+    {{- if $sc }}
+    storageClass: {{ $sc }}
+    {{- end }}
+
+  # IPC_LOCK: keep secrets off swap (why ns PSA=baseline, not restricted).
+  extraSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 100
+    capabilities:
+      add: [ IPC_LOCK ]
+      drop: [ ALL ]
+
+  # ── HA via integrated Raft storage ────────────────────────
+  ha:
+    enabled: true
+    replicas: {{ $c.replicas }}
+    raft:
+      enabled: true
+      setNodeId: true
+      config: |
+        ui = true
+        listener "tcp" {
+          address     = "[::]:8200"
+          cluster_address = "[::]:8201"
+          tls_disable = {{ $isDev | ternary 1 0 }}
+        }
+        storage "raft" {
+          path = "/vault/data"
+        }
+        {{- if $isProd }}
+        # ── Auto-unseal (prod) — replace with your KMS key/region + IRSA SA ──
+        seal "awskms" {
+          region     = "ap-southeast-1"
+          kms_key_id = "<KMS_KEY_ID>"
+        }
+        {{- end }}
+        service_registration "kubernetes" {}
+        telemetry {
+          prometheus_retention_time = "30s"
+          disable_hostname = true
+        }
+
+{{- if $isProd }}
+  affinity: |
+    podAntiAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        - topologyKey: kubernetes.io/hostname
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ "{{ template \"vault.name\" . }}" }}
+              component: server
+  serviceAccount:
+    create: true
+    annotations:
+      eks.amazonaws.com/role-arn: arn:aws:iam::<ACCOUNT_ID>:role/vault-unseal-{{ $env }}
+{{- end }}
+
+# ── UI + Ingress ────────────────────────────────────────────
+ui:
+  enabled: true
+  serviceType: ClusterIP
+
+serverTelemetry:
+  serviceMonitor:
+    enabled: true
+    selectors:
+      release: kube-prometheus-stack
+
+# Ingress lives on the injector/server via a plain Ingress object.
+# (Chart's server.ingress.)

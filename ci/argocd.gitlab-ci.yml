@@ -1,0 +1,103 @@
+# ============================================================
+# ARGO CD workflow — GitOps app-tier (release/argocd/gitops/**)
+#
+# Include từ .gitlab-ci.yml gốc:
+#   include: { local: 'ci/argocd.gitlab-ci.yml' }
+#
+# Mô hình PULL: git là source-of-truth, Argo CD tự sync. CI KHÔNG push deploy
+# từng app — CI chỉ (1) validate manifest/values, (2) đảm bảo App-of-Apps root
+# tồn tại, (3) tuỳ chọn `argocd app diff` để review PR.
+#
+# Trigger: thay đổi trong release/argocd/gitops/**.
+#
+# CI/CD vars (group-level):
+#   DEPLOY_TOOLS_IMAGE       image có kubectl + helm (+ argocd cli nếu dùng diff)
+#   ARGOCD_SERVER            vd argocd.viettq.com  (cho job diff, tuỳ chọn)
+#   ARGOCD_AUTH_TOKEN        token account argocd (cho job diff, tuỳ chọn)
+#   DEV_EKS_CLUSTER / PROD_EKS_CLUSTER ...   (cho job bootstrap)
+# ============================================================
+
+.argocd-changes: &argocd-changes
+  changes:
+    - release/argocd/gitops/**/*
+    - charts/application/**/*
+
+.argocd-aws-auth: &argocd-aws-auth |
+  export AWS_ACCOUNT_ID="${AWS_ACCOUNT_ID:-$(aws sts get-caller-identity --query Account --output text)}"
+  ROLE_ARN="arn:aws:iam::${AWS_ACCOUNT_ID}:role/gitlab-deploy-${DEPLOY_ENV}"
+  CREDS=$(aws sts assume-role --role-arn "$ROLE_ARN" \
+    --role-session-name "gitlab-${CI_JOB_ID}" --duration-seconds 3600 --output json)
+  export AWS_ACCESS_KEY_ID=$(echo $CREDS     | jq -r .Credentials.AccessKeyId)
+  export AWS_SECRET_ACCESS_KEY=$(echo $CREDS | jq -r .Credentials.SecretAccessKey)
+  export AWS_SESSION_TOKEN=$(echo $CREDS     | jq -r .Credentials.SessionToken)
+
+.argocd-eks-kubeconfig: &argocd-eks-kubeconfig |
+  mkdir -p ~/.aws ~/.kube
+  EKS_CLUSTER="${EKS_CLUSTER:-$(eval echo \$${DEPLOY_ENV^^}_EKS_CLUSTER)}"
+  aws eks update-kubeconfig --name "$EKS_CLUSTER" --region "$AWS_REGION"
+
+# stages khai ở .gitlab-ci.yml gốc: argo-validate · argo-diff · argo-bootstrap
+
+# ── VALIDATE — offline, không cần cluster ───────────────────
+# 1) YAML + schema client-side cho manifest Argo.
+# 2) helm template chart application với TỪNG values app → chắc render được.
+argocd:validate:
+  image: $DEPLOY_TOOLS_IMAGE
+  stage: argo-validate
+  script:
+    - |
+      echo "=== 1. Manifest Argo (client dry-run) ==="
+      kubectl apply --dry-run=client -f release/argocd/gitops/root-app.yaml
+      kubectl apply --dry-run=client -R -f release/argocd/gitops/bootstrap/
+
+      echo "=== 2. Render chart application với mỗi values app ==="
+      for v in release/argocd/gitops/apps/*/values.yaml; do
+        app=$(basename "$(dirname "$v")")
+        echo "--- $app ---"
+        helm template "$app" charts/application -f "$v" > /dev/null
+      done
+      echo "[OK] manifest + values app-tier hợp lệ"
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      <<: *argocd-changes
+    - if: $CI_COMMIT_BRANCH
+      <<: *argocd-changes
+
+# ── DIFF (tuỳ chọn) — Argo sẽ đổi gì nếu merge (review PR) ──
+# Cần ARGOCD_SERVER + ARGOCD_AUTH_TOKEN. Bỏ qua nếu chưa cấu hình.
+argocd:diff:
+  image: $DEPLOY_TOOLS_IMAGE
+  stage: argo-diff
+  script:
+    - |
+      if [ -z "$ARGOCD_SERVER" ] || [ -z "$ARGOCD_AUTH_TOKEN" ]; then
+        echo "[SKIP] chưa cấu hình ARGOCD_SERVER/ARGOCD_AUTH_TOKEN"; exit 0
+      fi
+      export ARGOCD_SERVER ARGOCD_AUTH_TOKEN
+      for app in $(ls -d release/argocd/gitops/apps/*/ | xargs -n1 basename); do
+        echo "=== argocd app diff $app ==="
+        argocd app diff "$app" --revision "$CI_COMMIT_SHA" || true
+      done
+  allow_failure: true
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      <<: *argocd-changes
+
+# ── BOOTSTRAP — đảm bảo App-of-Apps root tồn tại (idempotent) ─
+# Chạy trên main. Sau bước này Argo tự pull & sync mọi app từ git.
+argocd:bootstrap:
+  image: $DEPLOY_TOOLS_IMAGE
+  stage: argo-bootstrap
+  variables: { DEPLOY_ENV: prod }        # cluster quản Argo; đổi theo hạ tầng của bạn
+  before_script:
+    - *argocd-aws-auth
+    - *argocd-eks-kubeconfig
+  script:
+    - echo "[INFO] apply App-of-Apps root (idempotent)"
+    - kubectl apply -f release/argocd/gitops/root-app.yaml
+    - kubectl -n infra get applications.argoproj.io
+  environment: { name: prod/argocd }
+  rules:
+    - if: $CI_COMMIT_BRANCH =~ /^(main|master)$/
+      when: manual                       # apply root có kiểm soát
+      <<: *argocd-changes

@@ -1,0 +1,121 @@
+# ============================================================
+# Redis — cache / ephemeral store / rate-limit backend
+# Chart: bitnami/redis · ns `database`
+#
+# Topology:
+#   dev/staging → architecture=standalone (1 master, no replicas)
+#   prod        → architecture=replication + Sentinel (auto-failover HA)
+#
+# ⚠ Bitnami image caveat — mirror via Harbor in prod (see postgresql/README).
+#
+# Secrets (SOPS → .Values.secrets.redis.password) → AUTH password.
+#
+# What lives where:
+#   values.yaml.gotmpl → topology, sizing, persistence, sentinel, metrics
+#   Secret (SOPS)      → AUTH password (existingSecret)
+#   config/            → redis.conf overrides via `commonConfiguration`
+# ============================================================
+{{- $env    := .Environment.Name }}
+{{- $g      := .Values }}
+{{- $sc     := $g.storageClass }}
+{{- $isProd := eq $env "prod" }}
+
+{{- $size := dict
+  "dev"     (dict "arch" "standalone"  "replicas" 0 "storage" "5Gi"  "cpuReq" "50m"  "memReq" "128Mi" "cpuLim" "250m" "memLim" "256Mi")
+  "staging" (dict "arch" "standalone"  "replicas" 0 "storage" "8Gi"  "cpuReq" "100m" "memReq" "256Mi" "cpuLim" "500m" "memLim" "512Mi")
+  "prod"    (dict "arch" "replication" "replicas" 2 "storage" "20Gi" "cpuReq" "250m" "memReq" "512Mi" "cpuLim" "1"    "memLim" "1Gi")
+}}
+{{- $c := index $size $env }}
+
+fullnameOverride: redis
+
+global:
+  imageRegistry: ""                    # set to harbor.<domain> in prod (Bitnami mirror)
+  redis:
+    password: ""                       # unused — we use auth.existingSecret below
+
+architecture: {{ $c.arch }}
+
+auth:
+  enabled: true
+  existingSecret: redis
+  existingSecretPasswordKey: redis-password
+
+extraDeploy:
+  - apiVersion: v1
+    kind: Secret
+    metadata:
+      name: redis
+      namespace: database
+    type: Opaque
+    stringData:
+      redis-password: {{ .Values.secrets.redis.password | quote }}
+
+# ── Shared config: mounted as ConfigMap from config/redis.conf ──
+# readFile keeps the redis.conf as the source of truth; the chart renders it
+# into a ConfigMap and mounts it on master + replicas.
+commonConfiguration: |-
+{{ readFile "config/redis.conf" | indent 2 }}
+
+master:
+  count: 1
+  persistence:
+    enabled: true
+    size: {{ $c.storage }}
+    {{- if $sc }}
+    storageClass: {{ $sc }}
+    {{- end }}
+  resources:
+    requests: { cpu: {{ $c.cpuReq }}, memory: {{ $c.memReq }} }
+    limits:   { cpu: {{ $c.cpuLim }}, memory: {{ $c.memLim }} }
+  podSecurityContext:
+    enabled: true
+    fsGroup: 1001
+  containerSecurityContext:
+    enabled: true
+    runAsUser: 1001
+    runAsNonRoot: true
+    allowPrivilegeEscalation: false
+    seccompProfile: { type: RuntimeDefault }
+    capabilities: { drop: [ ALL ] }
+  pdb:
+    create: {{ $isProd }}
+    maxUnavailable: 1
+
+{{- if $isProd }}
+replica:
+  replicaCount: {{ $c.replicas }}
+  persistence:
+    enabled: true
+    size: {{ $c.storage }}
+    {{- if $sc }}
+    storageClass: {{ $sc }}
+    {{- end }}
+  resources:
+    requests: { cpu: {{ $c.cpuReq }}, memory: {{ $c.memReq }} }
+    limits:   { cpu: {{ $c.cpuLim }}, memory: {{ $c.memLim }} }
+  pdb:
+    create: true
+    maxUnavailable: 1
+  podAntiAffinityPreset: hard
+
+# Sentinel for automatic failover (prod HA).
+sentinel:
+  enabled: true
+  quorum: 2
+  masterSet: mymaster
+  resources:
+    requests: { cpu: 50m, memory: 64Mi }
+    limits:   { cpu: 250m, memory: 128Mi }
+{{- end }}
+
+metrics:
+  enabled: true
+  serviceMonitor:
+    enabled: true
+    labels:
+      release: kube-prometheus-stack
+
+networkPolicy:
+  enabled: {{ $isProd }}
+  allowExternal: false

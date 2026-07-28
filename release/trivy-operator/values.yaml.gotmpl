@@ -1,0 +1,30 @@
+# Trivy Operator — in-cluster vulnerability + misconfig scanning
+{{- $env := .Environment.Name }}
+{{- $isProd := eq $env "prod" }}
+
+# Quét toàn bộ namespace ("" = all).
+targetNamespaces: ""
+
+operator:
+  scannerReportTTL: "24h"
+  vulnerabilityScannerEnabled: true
+  configAuditScannerEnabled: true
+  rbacAssessmentScannerEnabled: true
+  exposedSecretScannerEnabled: true
+  # Prod: quét lại thường xuyên hơn.
+  scannerReportHistoryLimit: {{ $isProd | ternary 10 3 }}
+  metricsFindingsEnabled: true
+
+trivy:
+  # Bỏ qua CVE chưa có bản vá để giảm nhiễu.
+  ignoreUnfixed: true
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits:   { cpu: 500m, memory: 512Mi }
+
+resources:
+  requests: { cpu: 100m, memory: 128Mi }
+  limits:   { cpu: 500m, memory: 256Mi }
+
+serviceMonitor:
+  enabled: true

@@ -1,0 +1,94 @@
+# ============================================================
+# Argo CD — GitOps Continuous Delivery Values Template
+# ============================================================
+{{- $env := .Environment.Name }}
+{{- $g   := .Values }}
+{{- $isProd := eq $env "prod" }}
+{{- $r := ternary 2 1 $isProd }}
+
+global:
+  domain: argocd.{{ $g.ingressDomain }}
+
+configs:
+  params:
+    # TLS terminated at ingress -> run server in insecure (HTTP) mode behind it.
+    server.insecure: true
+  cm:
+    exec.enabled: "false"
+    admin.enabled: "true"
+    application.instanceLabelKey: argocd.argoproj.io/instance
+
+# 🛑 Tắt Job secret-init tự động để tránh dính lỗi ImagePullBackOff / quay.io timeout trên Minikube & Dev
+redisSecretInit:
+  enabled: false
+
+# Application controller — giữ 1 replica trừ khi bật sharding.
+controller:
+  replicas: 1
+  resources:
+    requests: { cpu: 250m, memory: 512Mi }
+    limits:   { cpu: "1", memory: 1Gi }
+  metrics:
+    enabled: true
+    serviceMonitor:
+      enabled: true
+
+repoServer:
+  replicas: {{ $r }}
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits:   { cpu: 500m, memory: 512Mi }
+{{- if ne $env "dev" }}
+  autoscaling:
+    enabled: true
+    minReplicas: {{ $r }}
+    maxReplicas: {{ $isProd | ternary 5 3 }}
+{{- end }}
+  metrics:
+    enabled: true
+    serviceMonitor:
+      enabled: true
+
+server:
+  replicas: {{ $r }}
+  resources:
+    requests: { cpu: 100m, memory: 128Mi }
+    limits:   { cpu: 500m, memory: 256Mi }
+  metrics:
+    enabled: true
+    serviceMonitor:
+      enabled: true
+  ingress:
+    enabled: true
+    ingressClassName: nginx-{{ $env }}
+    annotations:
+      cert-manager.io/cluster-issuer: {{ $isProd | ternary "letsencrypt-prod" "letsencrypt-staging" }}
+      nginx.ingress.kubernetes.io/backend-protocol: HTTP
+    hostname: argocd.{{ $g.ingressDomain }}
+    tls: true
+
+applicationSet:
+  replicas: {{ $r }}
+  metrics:
+    enabled: true
+    serviceMonitor:
+      enabled: true
+
+notifications:
+  metrics:
+    enabled: true
+    serviceMonitor:
+      enabled: true
+
+# Prod: Redis HA (3 nodes + sentinel). Dev/staging: standalone redis.
+{{- if $isProd }}
+redis-ha:
+  enabled: true
+redis:
+  enabled: false
+{{- else }}
+redis:
+  enabled: true
+redis-ha:
+  enabled: false
+{{- end }}

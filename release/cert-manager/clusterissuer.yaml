@@ -1,0 +1,41 @@
+# ============================================================
+# ClusterIssuers — apply AFTER cert-manager is Ready.
+# (cert-manager chart does NOT create issuers.)
+#
+#   kubectl apply -f infra/releases/cert-manager/clusterissuer.yaml
+#
+# HTTP-01 solver routes the ACME challenge through ingress-nginx.
+# Set a REAL email (Let's Encrypt account + expiry notices).
+# Use letsencrypt-staging first to avoid rate limits, then -prod.
+#
+# Ingress consumers add:  cert-manager.io/cluster-issuer: letsencrypt-prod
+# ============================================================
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: letsencrypt-staging
+spec:
+  acme:
+    server: https://acme-staging-v02.api.letsencrypt.org/directory
+    email: platform@viettq.com          # ← replace
+    privateKeySecretRef:
+      name: letsencrypt-staging-account-key
+    solvers:
+      - http01:
+          ingress:
+            ingressClassName: nginx-prod  # ← match the env's IngressClass
+---
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: letsencrypt-prod
+spec:
+  acme:
+    server: https://acme-v02.api.letsencrypt.org/directory
+    email: platform@viettq.com          # ← replace
+    privateKeySecretRef:
+      name: letsencrypt-prod-account-key
+    solvers:
+      - http01:
+          ingress:
+            ingressClassName: nginx-prod  # ← match the env's IngressClass

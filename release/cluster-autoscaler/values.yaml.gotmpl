@@ -1,0 +1,67 @@
+# ============================================================
+# Cluster Autoscaler — scale node groups on pending pods (AWS ASG)
+# Chart: autoscaler/cluster-autoscaler · ns `kube-system`
+#
+# ⚠ MUTUALLY EXCLUSIVE with Karpenter (already deployed).
+#   Run EITHER Karpenter (preferred — faster, bin-packs, no ASG) OR
+#   Cluster Autoscaler, never both on the same nodes. This module exists for
+#   clusters/regions where Karpenter isn't an option (e.g. non-EKS, fixed
+#   ASGs). It is DISABLED in the central helmfile by default — enable per env.
+#
+# What lives where:
+#   values.yaml.gotmpl → provider, ASG autodiscovery, scale policy, IRSA SA
+#   Secret             → only for static cloud creds (prefer IRSA → none)
+#   config/            → n/a
+# ============================================================
+{{- $env    := .Environment.Name }}
+{{- $isProd := eq $env "prod" }}
+
+cloudProvider: aws
+awsRegion: ap-southeast-1
+
+# Discover ASGs tagged for this cluster/env (no hardcoded group names).
+autoDiscovery:
+  clusterName: {{ printf "eks-%s" $env }}
+  tags:
+    - k8s.io/cluster-autoscaler/enabled
+    - k8s.io/cluster-autoscaler/eks-{{ $env }}
+
+extraArgs:
+  balance-similar-node-groups: true
+  skip-nodes-with-system-pods: false
+  skip-nodes-with-local-storage: false
+  expander: least-waste
+  scale-down-enabled: true
+  scale-down-unneeded-time: {{ $isProd | ternary "10m" "5m" }}
+  scale-down-utilization-threshold: "0.5"
+
+# ── IRSA (preferred) ────────────────────────────────────────
+rbac:
+  serviceAccount:
+    create: true
+    annotations:
+      eks.amazonaws.com/role-arn: arn:aws:iam::<ACCOUNT_ID>:role/cluster-autoscaler-{{ $env }}
+
+# ── Availability ────────────────────────────────────────────
+replicaCount: {{ $isProd | ternary 2 1 }}
+podDisruptionBudget:
+  maxUnavailable: 1
+priorityClassName: system-cluster-critical
+
+resources:
+  requests: { cpu: 100m, memory: 300Mi }
+  limits:   { cpu: 500m, memory: 500Mi }
+
+# ── Hardening ───────────────────────────────────────────────
+securityContext:
+  runAsNonRoot: true
+  runAsUser: 1001
+  seccompProfile: { type: RuntimeDefault }
+  capabilities: { drop: [ ALL ] }
+
+# ── Metrics ─────────────────────────────────────────────────
+serviceMonitor:
+  enabled: true
+  namespace: kube-system
+  selector:
+    release: kube-prometheus-stack

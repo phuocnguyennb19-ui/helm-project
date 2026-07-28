@@ -1,0 +1,53 @@
+# Deploy GitLab Runner lên Docker host
+#
+# Usage:
+#   GITLAB_RUNNER_TOKEN=glrt-xxxx docker compose -f docker-compose.runner.yml up -d
+#
+# Hoặc với Kubernetes: xem runner-values.yaml cho helm chart gitlab/gitlab-runner
+
+services:
+  gitlab-runner:
+    image: ${CI_REGISTRY_IMAGE}/gitlab-runner:${RUNNER_VERSION:-17.2.1}
+    build:
+      context: .
+      dockerfile: Dockerfile.runner
+    restart: unless-stopped
+    container_name: gitlab-runner-microservice
+
+    volumes:
+      # Config directory — persist runner registration
+      - /etc/gitlab-runner:/etc/gitlab-runner
+      # Docker socket — cho phép runner spawn job containers
+      # Security: chỉ expose socket, không dùng DinD (privileged)
+      - /var/run/docker.sock:/var/run/docker.sock
+
+    environment:
+      # Override via .env file hoặc -e flag
+      DOCKER_HOST: unix:///var/run/docker.sock
+
+    # Runner process cần đọc được Docker socket
+    # Trên host: usermod -aG docker gitlab-runner
+    group_add:
+      - "${DOCKER_GID:-999}"
+
+    # Giới hạn tài nguyên của runner container (không phải job)
+    deploy:
+      resources:
+        limits:
+          memory: 512m
+          cpus: "0.5"
+        reservations:
+          memory: 128m
+
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "5"
+
+    healthcheck:
+      test: ["CMD", "gitlab-runner", "verify", "--delete"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s

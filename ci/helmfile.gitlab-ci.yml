@@ -1,0 +1,141 @@
+# ============================================================
+# HELMFILE workflow — deploy HẠ TẦNG (release/*, selector tier=infra)
+#
+# Include từ .gitlab-ci.yml gốc:
+#   include: { local: 'ci/helmfile.gitlab-ci.yml' }
+#
+# Ranh giới: workflow này CHỈ quản hạ tầng (observability, security, data
+# stores, ingress...). App-tier do Argo CD quản (ci/argocd.gitlab-ci.yml).
+# → selector `tier=infra` để không đụng release app-tier.
+#
+# Trigger: thay đổi trong release/** (trừ release/argocd/gitops/** = của Argo).
+#
+# Branch → Env:  dev/develop/feature/* → dev · staging/release/* → staging
+#                main/master → prod (manual)
+#
+# CI/CD vars (group-level): AWS_REGION, DEPLOY_TOOLS_VERSION, SOPS_AGE_PRIVATE_KEY,
+#   DEV_EKS_CLUSTER, STAGING_EKS_CLUSTER, PROD_EKS_CLUSTER
+# ============================================================
+
+# ─── anchors (định nghĩa TRƯỚC khi dùng; scope theo file) ───
+.hf-aws-auth: &hf-aws-auth |
+  export AWS_ACCOUNT_ID="${AWS_ACCOUNT_ID:-$(aws sts get-caller-identity --query Account --output text)}"
+  ROLE_ARN="arn:aws:iam::${AWS_ACCOUNT_ID}:role/gitlab-deploy-${DEPLOY_ENV}"
+  CREDS=$(aws sts assume-role --role-arn "$ROLE_ARN" \
+    --role-session-name "gitlab-${CI_JOB_ID}" --duration-seconds 3600 --output json)
+  export AWS_ACCESS_KEY_ID=$(echo $CREDS     | jq -r .Credentials.AccessKeyId)
+  export AWS_SECRET_ACCESS_KEY=$(echo $CREDS | jq -r .Credentials.SecretAccessKey)
+  export AWS_SESSION_TOKEN=$(echo $CREDS     | jq -r .Credentials.SessionToken)
+
+.hf-eks-kubeconfig: &hf-eks-kubeconfig |
+  mkdir -p ~/.aws ~/.kube
+  EKS_CLUSTER="${EKS_CLUSTER:-$(eval echo \$${DEPLOY_ENV^^}_EKS_CLUSTER)}"
+  aws eks update-kubeconfig --name "$EKS_CLUSTER" --region "$AWS_REGION"
+
+.hf-sops-setup: &hf-sops-setup |
+  mkdir -p ~/.config/sops/age
+  echo "$SOPS_AGE_PRIVATE_KEY" > ~/.config/sops/age/keys.txt
+  chmod 600 ~/.config/sops/age/keys.txt
+  export SOPS_AGE_KEY_FILE=~/.config/sops/age/keys.txt
+
+# stages khai ở .gitlab-ci.yml gốc: hf-lint · hf-diff · hf-deploy
+
+.helmfile:
+  image: $DEPLOY_TOOLS_IMAGE
+  variables:
+    HELMFILE_DIR: release
+  before_script:
+    - *hf-aws-auth
+    - *hf-eks-kubeconfig
+    - *hf-sops-setup
+    - cd "$HELMFILE_DIR"
+    - helmfile -e "$DEPLOY_ENV" deps
+
+# ── LINT — render mọi release (không cần cluster) ───────────
+.helmfile-lint-changes: &helmfile-lint-changes
+  changes:
+    - release/**/*
+    - "!release/argocd/gitops/**/*"
+
+helmfile:lint:
+  extends: .helmfile
+  stage: hf-lint
+  # lint chỉ cần render → bỏ before_script cần cluster
+  before_script:
+    - *hf-sops-setup
+    - cd release
+  script:
+    - |
+      for ENV in dev staging prod; do
+        echo "=== helmfile template -e $ENV (tier=infra) ==="
+        helmfile -e "$ENV" -l tier=infra template > /dev/null
+      done
+      echo "[OK] tất cả release hạ tầng render sạch cho dev/staging/prod"
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      <<: *helmfile-lint-changes
+    - if: $CI_COMMIT_BRANCH
+      <<: *helmfile-lint-changes
+
+# ── DIFF — drift so với cluster (review trước khi sync) ─────
+.helmfile-diff:
+  extends: .helmfile
+  stage: hf-diff
+  script:
+    - helmfile -e "$DEPLOY_ENV" -l tier=infra diff --detailed-exitcode || true
+  allow_failure: true
+
+helmfile:diff:dev:
+  extends: .helmfile-diff
+  variables: { DEPLOY_ENV: dev }
+  rules:
+    - if: $CI_COMMIT_BRANCH =~ /^(dev|develop|feature\/.*)$/
+      <<: *helmfile-lint-changes
+
+helmfile:diff:staging:
+  extends: .helmfile-diff
+  variables: { DEPLOY_ENV: staging }
+  rules:
+    - if: $CI_COMMIT_BRANCH =~ /^(staging|release\/.*)$/
+      <<: *helmfile-lint-changes
+
+helmfile:diff:prod:
+  extends: .helmfile-diff
+  variables: { DEPLOY_ENV: prod }
+  rules:
+    - if: $CI_COMMIT_BRANCH =~ /^(main|master)$/
+      <<: *helmfile-lint-changes
+
+# ── SYNC — apply hạ tầng ────────────────────────────────────
+.helmfile-sync:
+  extends: .helmfile
+  stage: hf-deploy
+  script:
+    - echo "[INFO] helmfile sync tier=infra → $DEPLOY_ENV"
+    - helmfile -e "$DEPLOY_ENV" -l tier=infra sync
+    - echo "[OK] hạ tầng $DEPLOY_ENV đã đồng bộ"
+
+helmfile:sync:dev:
+  extends: .helmfile-sync
+  environment: { name: dev/infra }
+  variables: { DEPLOY_ENV: dev }
+  rules:
+    - if: $CI_COMMIT_BRANCH =~ /^(dev|develop)$/
+      <<: *helmfile-lint-changes
+
+helmfile:sync:staging:
+  extends: .helmfile-sync
+  environment: { name: staging/infra }
+  variables: { DEPLOY_ENV: staging }
+  rules:
+    - if: $CI_COMMIT_BRANCH == "staging"
+      <<: *helmfile-lint-changes
+
+helmfile:sync:prod:
+  extends: .helmfile-sync
+  environment: { name: prod/infra }
+  variables: { DEPLOY_ENV: prod }
+  rules:
+    - if: $CI_COMMIT_BRANCH =~ /^(main|master)$/
+      when: manual                       # prod luôn cần duyệt tay
+      <<: *helmfile-lint-changes

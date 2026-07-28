@@ -1,0 +1,27 @@
+{
+  // Helmfile Go-templated YAML (*.gotmpl): associate with the Helm language so
+  // {{ ... }} / {{- ... -}} template blocks don't raise YAML syntax errors.
+  // If the Helm extension (see extensions.json) isn't installed, VS Code falls
+  // back to plaintext — still no false YAML errors.
+  "files.associations": {
+    "*.gotmpl": "helm",
+    "*.yaml.gotmpl": "helm",
+    "**/apps/**/*.yaml": "helm",
+    "**/infra/**/*.yaml": "yaml"
+  },
+  // The redhat YAML extension only validates files whose language id is "yaml";
+  // associating templates to "helm" above already excludes them. Keep real YAML
+  // validation on for everything else.
+  "yaml.validate": true,
+  "yaml.schemas": {
+    "kubernetes": [
+      "infra/releases/**/secret.*.yaml",
+      "infra/releases/cert-manager/clusterissuer.yaml",
+      "infra/releases/kyverno/policies.yaml",
+      "infra/releases/karpenter/nodepool.yaml"
+    ]
+  },
+  "files.exclude": {
+    "**/.DS_Store": true
+  }
+}

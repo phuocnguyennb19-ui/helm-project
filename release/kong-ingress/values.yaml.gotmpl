@@ -1,0 +1,22 @@
+# kong-ingress — scaling/HA do common/<env> điều khiển.
+# NOTE: đây là service dùng chart generic; production nên chuyển Kong sang
+# chart chính thức trong infra/ (như observability stack). Xem README.
+image:
+  repository: kong/kong-gateway
+  tag: "3.6"
+
+service:
+  port: 80
+  targetPort: 8000
+
+ingress:
+  enabled: false
+
+configmap:
+  enabled: true
+  data:
+    KONG_DATABASE: "off"
+    KONG_PROXY_ACCESS_LOG: "/dev/stdout"
+    KONG_ADMIN_ACCESS_LOG: "/dev/stdout"
+    KONG_PROXY_ERROR_LOG: "/dev/stderr"
+    KONG_ADMIN_ERROR_LOG: "/dev/stderr"

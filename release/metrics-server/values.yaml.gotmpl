@@ -1,0 +1,24 @@
+# metrics-server — resource metrics API (powers HPA + kubectl top)
+{{- $env := .Environment.Name }}
+{{- $isProd := eq $env "prod" }}
+
+replicas: {{ ternary 2 1 $isProd }}
+
+args:
+  - --kubelet-preferred-address-types=InternalIP,Hostname,ExternalIP
+  # Bật dòng dưới nếu kubelet dùng self-signed cert (một số cluster kubeadm/on-prem):
+  # - --kubelet-insecure-tls
+
+resources:
+  requests: { cpu: 50m, memory: 128Mi }
+  limits:   { cpu: 200m, memory: 256Mi }
+
+{{- if $isProd }}
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+{{- end }}
+
+# Expose metrics-server's own metrics to Prometheus.
+serviceMonitor:
+  enabled: true

@@ -1,0 +1,110 @@
+# ============================================================
+# Kong Gateway — API gateway + Gateway API controller (DB-less)
+# Chart: kong/kong · ns `infra`
+#
+# Role: north-south API gateway for services that need gateway features
+# (auth, rate-limit, transformations, mTLS) beyond plain ingress-nginx.
+# Implements the Gateway API (GatewayClass `kong`) AND classic Ingress
+# (ingressClassName `kong`) so teams can adopt either.
+#
+# DB-less + declarative: no PostgreSQL dependency; config comes from CRDs
+# (KongPlugin, KongConsumer, HTTPRoute) reconciled by the built-in controller.
+# This keeps Kong stateless and GitOps-friendly.
+#
+# What lives where:
+#   values.yaml.gotmpl → proxy/controller, Gateway API, TLS, sizing
+#   config/            → declarative plugins as KongClusterPlugin CRs (git)
+#   Secret (SOPS)      → plugin credentials (JWT/keys) referenced by CRs
+# ============================================================
+{{- $env    := .Environment.Name }}
+{{- $g      := .Values }}
+{{- $isProd := eq $env "prod" }}
+{{- $isDev  := eq $env "dev" }}
+
+{{- $size := dict
+  "dev"     (dict "replicas" 1 "cpuReq" "100m" "memReq" "256Mi" "cpuLim" "500m" "memLim" "512Mi")
+  "staging" (dict "replicas" 2 "cpuReq" "200m" "memReq" "512Mi" "cpuLim" "1"    "memLim" "1Gi")
+  "prod"    (dict "replicas" 3 "cpuReq" "500m" "memReq" "1Gi"   "cpuLim" "2"    "memLim" "2Gi")
+}}
+{{- $c := index $size $env }}
+
+fullnameOverride: kong
+
+# ── Controller (ingress + Gateway API reconciler) ───────────
+ingressController:
+  enabled: true
+  ingressClass: kong
+  gatewayDiscovery:
+    enabled: false
+  env:
+    # Enable Gateway API (HTTPRoute/Gateway) alongside Ingress.
+    feature_gates: "GatewayAlpha=true"
+    publish_service: infra/kong-proxy
+
+# ── DB-less ─────────────────────────────────────────────────
+env:
+  database: "off"
+  router_flavor: expressions
+  log_level: {{ $isProd | ternary "notice" "info" }}
+
+# ── Proxy (data plane) ──────────────────────────────────────
+proxy:
+  type: LoadBalancer
+  http:
+    enabled: {{ $isDev }}              # non-dev terminates TLS only
+  tls:
+    enabled: true
+  annotations:
+    external-dns.alpha.kubernetes.io/hostname: "api.{{ $g.ingressDomain }}"
+
+replicaCount: {{ $c.replicas }}
+resources:
+  requests: { cpu: {{ $c.cpuReq }}, memory: {{ $c.memReq }} }
+  limits:   { cpu: {{ $c.cpuLim }}, memory: {{ $c.memLim }} }
+
+autoscaling:
+  enabled: {{ $isProd }}
+  minReplicas: {{ $c.replicas }}
+  maxReplicas: {{ $isProd | ternary 6 3 }}
+  targetCPUUtilizationPercentage: 70
+
+podDisruptionBudget:
+  enabled: {{ $isProd }}
+  minAvailable: 1
+
+affinity:
+  podAntiAffinity:
+    preferredDuringSchedulingIgnoredDuringExecution:
+      - weight: 100
+        podAffinityTerm:
+          topologyKey: kubernetes.io/hostname
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: kong
+
+# ── Hardening ───────────────────────────────────────────────
+containerSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 1000
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  seccompProfile: { type: RuntimeDefault }
+  capabilities: { drop: [ ALL ] }
+
+# ── Admin API stays cluster-internal (no public control plane) ──
+admin:
+  enabled: true
+  type: ClusterIP
+  http:
+    enabled: false
+  tls:
+    enabled: true
+
+manager:
+  enabled: false                       # Kong Manager UI off (use CRDs/git)
+
+# ── Metrics (Prometheus plugin exposes /metrics) ────────────
+serviceMonitor:
+  enabled: true
+  labels:
+    release: kube-prometheus-stack

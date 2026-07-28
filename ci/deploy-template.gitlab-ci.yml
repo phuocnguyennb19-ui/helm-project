@@ -1,0 +1,364 @@
+# ============================================================
+# Reusable CI/CD template for source code repositories (AWS EKS)
+#
+# Include in your service repo's .gitlab-ci.yml:
+#
+#   include:
+#     - project: 'myorg/helm-project-v2'
+#       ref: main
+#       file: 'ci/deploy-template.gitlab-ci.yml'
+#
+# Required CI/CD variables (set at group level):
+#   AWS_ACCOUNT_ID          AWS account ID of the target EKS cluster
+#   HELM_PROJECT_ID         GitLab project ID of helm-project-v2
+#   HELM_TRIGGER_TOKEN      Pipeline trigger token from helm-project-v2
+#   IMAGE_REGISTRY          ECR registry, e.g. 123456789.dkr.ecr.ap-southeast-1.amazonaws.com
+#   DEPLOY_TOOLS_IMAGE      Image with kubectl + aws-cli + helm (built from docker/Dockerfile)
+#   CI_IMAGE                Go CI image with golangci-lint + gitleaks (built from docker/Dockerfile.ci)
+#   DEV_EKS_CLUSTER         EKS cluster name for dev
+#   STAGING_EKS_CLUSTER     EKS cluster name for staging
+#   PROD_EKS_CLUSTER        EKS cluster name for prod
+#
+# Optional per-repo variables:
+#   SERVICE_NAME            Defaults to $CI_PROJECT_NAME
+#   MIGRATION_ENABLED       "true" if the service has DB migrations (default: "false")
+#   MIGRATION_COMMAND       Command to run for migration (default: "./app migrate --up")
+#   MIGRATION_TIMEOUT       Seconds to wait for migration job (default: 300)
+#
+# Branch → Environment mapping:
+#   develop / dev / feature/*   → dev
+#   staging / release/*         → staging
+#   main / master               → prod  (manual approval required)
+# ============================================================
+
+stages:
+  - scan
+  - build
+  - test
+  - migrate
+  - deploy
+
+variables:
+  AWS_REGION: "ap-southeast-1"
+  SERVICE_NAME: $CI_PROJECT_NAME
+  MIGRATION_ENABLED: "false"
+  MIGRATION_COMMAND: "./app migrate --up"
+  MIGRATION_TIMEOUT: "300"
+
+# ─── AWS helpers (reused in migrate stage) ──────────────────
+.aws-auth: &aws-auth |
+  export AWS_ACCOUNT_ID="${AWS_ACCOUNT_ID:-$(aws sts get-caller-identity --query Account --output text)}"
+  ROLE_ARN="arn:aws:iam::${AWS_ACCOUNT_ID}:role/gitlab-deploy-${DEPLOY_ENV}"
+  CREDS=$(aws sts assume-role \
+    --role-arn "$ROLE_ARN" \
+    --role-session-name "gitlab-${CI_JOB_ID}" \
+    --output json)
+  export AWS_ACCESS_KEY_ID=$(echo $CREDS     | jq -r .Credentials.AccessKeyId)
+  export AWS_SECRET_ACCESS_KEY=$(echo $CREDS | jq -r .Credentials.SecretAccessKey)
+  export AWS_SESSION_TOKEN=$(echo $CREDS     | jq -r .Credentials.SessionToken)
+
+.eks-kubeconfig: &eks-kubeconfig |
+  mkdir -p ~/.aws
+  EKS_CLUSTER="${EKS_CLUSTER:-$(eval echo \$${DEPLOY_ENV^^}_EKS_CLUSTER)}"
+  aws eks update-kubeconfig --name "$EKS_CLUSTER" --region "$AWS_REGION"
+
+# ============================================================
+# STAGE 1 — SCAN
+# ============================================================
+
+# Secret scanning — dùng CI image (đã bundle gitleaks)
+# Hoặc có thể dùng standalone image nếu không muốn pull CI image ở stage này.
+scan:secrets:
+  stage: scan
+  image: $CI_IMAGE
+  script:
+    - gitleaks detect --source . --redact --verbose --no-git
+  allow_failure: false
+  rules:
+    - if: $CI_COMMIT_BRANCH
+
+# Dockerfile linting — dùng CI image (đã bundle hadolint)
+scan:lint:
+  stage: scan
+  image: $CI_IMAGE
+  script:
+    - hadolint Dockerfile
+  allow_failure: true   # advisory — fix warnings over time
+  rules:
+    - if: $CI_COMMIT_BRANCH
+      exists:
+        - Dockerfile
+
+# Go lint — dùng CI image (đã bundle golangci-lint)
+scan:golint:
+  stage: scan
+  image: $CI_IMAGE
+  needs: []
+  script:
+    - golangci-lint run --timeout 5m ./...
+  allow_failure: true
+  cache:
+    key: golangci-$CI_COMMIT_REF_SLUG
+    paths:
+      - .golangci-cache/
+  variables:
+    GOLANGCI_LINT_CACHE: $CI_PROJECT_DIR/.golangci-cache
+  rules:
+    - if: $CI_COMMIT_BRANCH
+      exists:
+        - go.mod
+
+# ============================================================
+# STAGE 2 — BUILD & PUSH
+# ============================================================
+
+build:image:
+  stage: build
+  # Runner dùng Docker socket mount (không phải DinD) → không cần privileged.
+  # DEPLOY_TOOLS_IMAGE chứa docker-cli + aws-cli, được pull từ runner host.
+  image: $DEPLOY_TOOLS_IMAGE
+  variables:
+    DOCKER_HOST: "unix:///var/run/docker.sock"
+    DOCKER_BUILDKIT: "1"
+  before_script:
+    - aws ecr get-login-password --region $AWS_REGION
+        | docker login --username AWS --password-stdin $IMAGE_REGISTRY
+  script:
+    - |
+      IMAGE="${IMAGE_REGISTRY}/${SERVICE_NAME}"
+      BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+
+      docker build \
+        --build-arg BUILD_DATE="${BUILD_DATE}" \
+        --build-arg GIT_COMMIT="${CI_COMMIT_SHA}" \
+        --label "org.opencontainers.image.revision=${CI_COMMIT_SHA}" \
+        --label "org.opencontainers.image.source=${CI_PROJECT_URL}" \
+        --label "org.opencontainers.image.created=${BUILD_DATE}" \
+        --cache-from "${IMAGE}:${CI_COMMIT_REF_SLUG}" \
+        -t "${IMAGE}:${CI_COMMIT_SHORT_SHA}" \
+        -t "${IMAGE}:${CI_COMMIT_REF_SLUG}" \
+        .
+
+      docker push "${IMAGE}:${CI_COMMIT_SHORT_SHA}"
+      docker push "${IMAGE}:${CI_COMMIT_REF_SLUG}"
+
+      echo "IMAGE_TAG=${CI_COMMIT_SHORT_SHA}" >> build.env
+      echo "IMAGE_FULL=${IMAGE}:${CI_COMMIT_SHORT_SHA}" >> build.env
+
+      echo "Pushed: ${IMAGE}:${CI_COMMIT_SHORT_SHA}"
+  artifacts:
+    reports:
+      dotenv: build.env
+    expire_in: 1 day
+  rules:
+    - if: $CI_COMMIT_BRANCH
+
+# ============================================================
+# STAGE 3 — TEST
+# ============================================================
+
+# Override this job trong service's .gitlab-ci.yml để chạy test thực.
+# CI_IMAGE đã có golang + tools — không cần pull image riêng.
+#
+# Ví dụ override:
+#   test:unit:
+#     script:
+#       - go test ./... -race -coverprofile=coverage.out
+#       - go tool cover -func=coverage.out
+test:unit:
+  stage: test
+  image: $CI_IMAGE
+  needs: []   # parallel với build:image — không cần image artifact
+  cache:
+    key: gomod-$CI_COMMIT_REF_SLUG
+    paths:
+      - /go/pkg/mod/
+  script:
+    - echo "[WARN] test:unit not overridden — no tests ran"
+    - echo "Override this job in your .gitlab-ci.yml to run your test suite"
+  allow_failure: false
+  rules:
+    - if: $CI_COMMIT_BRANCH
+
+# ============================================================
+# STAGE 4 — MIGRATE
+# Runs a one-off Kubernetes Job using the newly built image.
+# Only executes when MIGRATION_ENABLED="true".
+# The Job completes before the rolling deploy begins — guarantees
+# schema is up-to-date before new pods start.
+# ============================================================
+
+.migrate-base:
+  stage: migrate
+  image: $DEPLOY_TOOLS_IMAGE
+  needs:
+    - job: build:image
+      artifacts: true
+  before_script:
+    - *aws-auth
+    - *eks-kubeconfig
+  script:
+    - |
+      JOB_NAME="migrate-${SERVICE_NAME}-${CI_COMMIT_SHORT_SHA}"
+      NAMESPACE="${DEPLOY_ENV}"
+
+      echo "[INFO] Running migration job: ${JOB_NAME}"
+      echo "[INFO] Image : ${IMAGE_REGISTRY}/${SERVICE_NAME}:${IMAGE_TAG}"
+      echo "[INFO] Command: ${MIGRATION_COMMAND}"
+
+      kubectl apply -f - <<EOF
+      apiVersion: batch/v1
+      kind: Job
+      metadata:
+        name: "${JOB_NAME}"
+        namespace: "${NAMESPACE}"
+        labels:
+          app.kubernetes.io/instance: "${SERVICE_NAME}"
+          app.kubernetes.io/component: migration
+          ci-pipeline: "${CI_PIPELINE_ID}"
+      spec:
+        backoffLimit: 0
+        activeDeadlineSeconds: ${MIGRATION_TIMEOUT}
+        ttlSecondsAfterFinished: 600
+        template:
+          spec:
+            restartPolicy: Never
+            serviceAccountName: "${SERVICE_NAME}"
+            containers:
+              - name: migration
+                image: "${IMAGE_REGISTRY}/${SERVICE_NAME}:${IMAGE_TAG}"
+                command: ["/bin/sh", "-c", "${MIGRATION_COMMAND}"]
+                envFrom:
+                  - configMapRef:
+                      name: "${SERVICE_NAME}-config"
+                      optional: true
+                  - secretRef:
+                      name: "${SERVICE_NAME}-secret"
+                      optional: true
+      EOF
+
+      # Wait for the Job to complete
+      echo "[INFO] Waiting for migration to complete (timeout: ${MIGRATION_TIMEOUT}s)..."
+      kubectl wait job/${JOB_NAME} \
+        -n ${NAMESPACE} \
+        --for=condition=Complete \
+        --timeout=${MIGRATION_TIMEOUT}s
+
+      # Print logs before cleanup
+      echo "[INFO] Migration logs:"
+      kubectl logs -l job-name=${JOB_NAME} -n ${NAMESPACE} --tail=200 || true
+
+      echo "[INFO] Migration complete"
+
+migrate:dev:
+  extends: .migrate-base
+  variables:
+    DEPLOY_ENV: dev
+  rules:
+    - if: $CI_COMMIT_BRANCH =~ /^(dev|develop|feature\/.*)$/ && $MIGRATION_ENABLED == "true"
+
+migrate:staging:
+  extends: .migrate-base
+  variables:
+    DEPLOY_ENV: staging
+  rules:
+    - if: $CI_COMMIT_BRANCH =~ /^(staging|release\/.*)$/ && $MIGRATION_ENABLED == "true"
+
+migrate:prod:
+  extends: .migrate-base
+  variables:
+    DEPLOY_ENV: prod
+  rules:
+    - if: $CI_COMMIT_BRANCH =~ /^(main|master)$/ && $MIGRATION_ENABLED == "true"
+      when: manual
+
+# ============================================================
+# STAGE 5 — DEPLOY
+# Triggers helm-project-v2 pipeline via pipeline trigger API.
+# ============================================================
+
+.trigger-deploy:
+  stage: deploy
+  image: curlimages/curl:8.8.0
+  needs:
+    - job: build:image
+      artifacts: true
+    - job: test:unit
+  script:
+    - |
+      echo "=== Triggering deploy ==="
+      echo "  Service           : ${SERVICE_NAME}"
+      echo "  Env               : ${DEPLOY_ENV}"
+      echo "  Tag               : ${IMAGE_TAG}"
+      echo "  Migration enabled : ${MIGRATION_ENABLED}"
+
+      HTTP_STATUS=$(curl --silent --output /tmp/trigger_response.json \
+        --write-out "%{http_code}" \
+        --request POST \
+        --form token="${HELM_TRIGGER_TOKEN}" \
+        --form ref=main \
+        --form "variables[SERVICE_NAME]=${SERVICE_NAME}" \
+        --form "variables[IMAGE_TAG]=${IMAGE_TAG}" \
+        --form "variables[DEPLOY_ENV]=${DEPLOY_ENV}" \
+        --form "variables[MIGRATION_ENABLED]=false" \
+        "${CI_API_V4_URL}/projects/${HELM_PROJECT_ID}/trigger/pipeline")
+
+      cat /tmp/trigger_response.json
+      echo ""
+
+      if [ "$HTTP_STATUS" -lt 200 ] || [ "$HTTP_STATUS" -ge 300 ]; then
+        echo "[ERROR] Trigger failed with HTTP ${HTTP_STATUS}"
+        exit 1
+      fi
+
+      PIPELINE_URL=$(cat /tmp/trigger_response.json | grep -o '"web_url":"[^"]*"' | head -1 | cut -d'"' -f4)
+      echo "[INFO] Deploy pipeline: ${PIPELINE_URL}"
+
+deploy:dev:
+  extends: .trigger-deploy
+  variables:
+    DEPLOY_ENV: dev
+  environment:
+    name: dev/$SERVICE_NAME
+    url: https://$SERVICE_NAME.dev.example.com
+  rules:
+    - if: $CI_COMMIT_BRANCH =~ /^(dev|develop|feature\/.*)$/
+      needs:
+        - job: build:image
+          artifacts: true
+        - job: test:unit
+        - job: migrate:dev
+          optional: true
+
+deploy:staging:
+  extends: .trigger-deploy
+  variables:
+    DEPLOY_ENV: staging
+  environment:
+    name: staging/$SERVICE_NAME
+    url: https://$SERVICE_NAME.staging.example.com
+  rules:
+    - if: $CI_COMMIT_BRANCH =~ /^(staging|release\/.*)$/
+      needs:
+        - job: build:image
+          artifacts: true
+        - job: test:unit
+        - job: migrate:staging
+          optional: true
+
+deploy:prod:
+  extends: .trigger-deploy
+  variables:
+    DEPLOY_ENV: prod
+  environment:
+    name: prod/$SERVICE_NAME
+    url: https://$SERVICE_NAME.example.com
+  rules:
+    - if: $CI_COMMIT_BRANCH =~ /^(main|master)$/
+      when: manual
+      needs:
+        - job: build:image
+          artifacts: true
+        - job: test:unit
+        - job: migrate:prod
+          optional: true

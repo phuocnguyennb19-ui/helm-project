@@ -1,0 +1,314 @@
+# ============================================================
+# helm-project-v2 CI/CD — AWS EKS
+#
+# TWO independent pipelines:
+#
+#   CHART pipeline  — charts/** changes on main branch
+#     lint → package → publish to ECR
+#
+#   DEPLOY pipeline — triggered by source repos via pipeline trigger
+#     setup AWS → login ECR → get EKS kubeconfig
+#     → helmfile sync --selector name=<service>
+#
+# Variables injected by source repos via pipeline trigger:
+#   SERVICE_NAME       e.g. be-payment
+#   IMAGE_TAG          e.g. abc1234  (CI_COMMIT_SHORT_SHA of the source repo)
+#   DEPLOY_ENV         dev | staging | prod
+#   MIGRATION_ENABLED  true | false  (default: false)
+#
+# Required CI/CD variables (set at group level):
+#   AWS_ACCOUNT_ID           Target AWS account (or resolved via STS)
+#   AWS_REGION               e.g. ap-southeast-1
+#   DEPLOY_TOOLS_VERSION     Image tag for the deploy-tools image (e.g. 1.2.0)
+#   SOPS_AGE_PRIVATE_KEY     Age private key for SOPS decryption
+#   DEV_EKS_CLUSTER          EKS cluster name for dev
+#   STAGING_EKS_CLUSTER      EKS cluster name for staging
+#   PROD_EKS_CLUSTER         EKS cluster name for prod
+# ============================================================
+
+# Workflow riêng (include): hạ tầng (helmfile) và GitOps app-tier (argocd).
+include:
+  - local: 'ci/helmfile.gitlab-ci.yml'   # deploy release/* (tier=infra)
+  - local: 'ci/argocd.gitlab-ci.yml'     # validate + bootstrap App-of-Apps
+
+variables:
+  CHART_NAME: "application"
+  HELM_CHART_ACCOUNT_ID: "339713046864"
+  AWS_REGION: "ap-southeast-1"
+  # Pin deploy-tools to an immutable versioned tag.
+  # Update DEPLOY_TOOLS_VERSION in group CI/CD variables after rebuilding the image.
+  DEPLOY_TOOLS_IMAGE: "$CI_REGISTRY_IMAGE/deploy-tools:${DEPLOY_TOOLS_VERSION:-latest}"
+  CI_IMAGE: "$CI_REGISTRY_IMAGE/ci:${CI_IMAGE_VERSION:-latest}"
+  RUNNER_IMAGE: "$CI_REGISTRY_IMAGE/runner:${RUNNER_VERSION:-latest}"
+  DOCKER_HOST: "unix:///var/run/docker.sock"
+  DOCKER_BUILDKIT: "1"
+
+default:
+  image: $DEPLOY_TOOLS_IMAGE
+
+stages:
+  - images     # build utility Docker images (deploy-tools, ci, runner)
+  - lint
+  - build
+  - publish
+  - setup
+  - deploy
+  # ── helmfile workflow (ci/helmfile.gitlab-ci.yml) ──
+  - hf-lint
+  - hf-diff
+  - hf-deploy
+  # ── argocd workflow (ci/argocd.gitlab-ci.yml) ──
+  - argo-validate
+  - argo-diff
+  - argo-bootstrap
+
+# ─── AWS helpers ────────────────────────────────────────────
+
+.aws-auth: &aws-auth |
+  export AWS_ACCOUNT_ID="${AWS_ACCOUNT_ID:-$(aws sts get-caller-identity --query Account --output text)}"
+  echo "AWS Account: $AWS_ACCOUNT_ID"
+  ROLE_ARN="arn:aws:iam::${AWS_ACCOUNT_ID}:role/gitlab-deploy-${DEPLOY_ENV}"
+  CREDS=$(aws sts assume-role \
+    --role-arn "$ROLE_ARN" \
+    --role-session-name "gitlab-${CI_JOB_ID}" \
+    --duration-seconds 3600 \
+    --output json)
+  export AWS_ACCESS_KEY_ID=$(echo $CREDS     | jq -r .Credentials.AccessKeyId)
+  export AWS_SECRET_ACCESS_KEY=$(echo $CREDS | jq -r .Credentials.SecretAccessKey)
+  export AWS_SESSION_TOKEN=$(echo $CREDS     | jq -r .Credentials.SessionToken)
+  echo "Assumed role: $ROLE_ARN"
+
+.ecr-login: &ecr-login |
+  # App image registry (deploy account)
+  aws ecr get-login-password --region $AWS_REGION \
+    | docker login --username AWS --password-stdin \
+      ${AWS_ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com
+  # Helm chart registry (shared infra account)
+  aws ecr get-login-password --region $AWS_REGION \
+    | helm registry login --username AWS --password-stdin \
+      ${HELM_CHART_ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com
+
+.eks-kubeconfig: &eks-kubeconfig |
+  mkdir -p ~/.aws ~/.kube
+  EKS_CLUSTER="${EKS_CLUSTER:-$(eval echo \$${DEPLOY_ENV^^}_EKS_CLUSTER)}"
+  echo "Cluster: $EKS_CLUSTER"
+  aws eks update-kubeconfig \
+    --name "$EKS_CLUSTER" \
+    --region "$AWS_REGION"
+
+.sops-setup: &sops-setup |
+  mkdir -p ~/.config/sops/age
+  echo "$SOPS_AGE_PRIVATE_KEY" > ~/.config/sops/age/keys.txt
+  chmod 600 ~/.config/sops/age/keys.txt
+  export SOPS_AGE_KEY_FILE=~/.config/sops/age/keys.txt
+
+# ============================================================
+# IMAGES PIPELINE — build utility Docker images
+# Trigger: docker/** changes on main, hoặc web trigger với BUILD_IMAGES=true
+#
+# Dùng Docker socket mount từ runner — không cần DinD/privileged.
+# Runner host phải mount /var/run/docker.sock vào job container.
+# ============================================================
+
+.docker-build: &docker-build
+  stage: images
+  before_script:
+    - docker login -u "$CI_REGISTRY_USER" -p "$CI_REGISTRY_PASSWORD" "$CI_REGISTRY"
+
+# Image 1: deploy-tools (kubectl + helm + helmfile + aws-cli + sops)
+image:deploy-tools:
+  <<: *docker-build
+  image: docker:26-cli
+  script:
+    - |
+      IMAGE="$CI_REGISTRY_IMAGE/deploy-tools"
+      VERSION="${DEPLOY_TOOLS_VERSION:-${CI_COMMIT_SHORT_SHA}}"
+
+      docker build \
+        --cache-from "${IMAGE}:latest" \
+        -f docker/Dockerfile \
+        -t "${IMAGE}:${VERSION}" \
+        -t "${IMAGE}:latest" \
+        docker/
+
+      docker push "${IMAGE}:${VERSION}"
+      docker push "${IMAGE}:latest"
+      echo "Pushed: ${IMAGE}:${VERSION}"
+  rules:
+    - if: $CI_PIPELINE_SOURCE != "trigger" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      changes:
+        - docker/Dockerfile
+    - if: $BUILD_IMAGES == "true"
+
+# Image 2: ci (Go + golangci-lint + gitleaks + hadolint)
+image:ci:
+  <<: *docker-build
+  image: docker:26-cli
+  script:
+    - |
+      IMAGE="$CI_REGISTRY_IMAGE/ci"
+      VERSION="${CI_IMAGE_VERSION:-${CI_COMMIT_SHORT_SHA}}"
+
+      docker build \
+        --cache-from "${IMAGE}:latest" \
+        -f docker/Dockerfile.ci \
+        -t "${IMAGE}:${VERSION}" \
+        -t "${IMAGE}:latest" \
+        docker/
+
+      docker push "${IMAGE}:${VERSION}"
+      docker push "${IMAGE}:latest"
+      echo "Pushed: ${IMAGE}:${VERSION}"
+  rules:
+    - if: $CI_PIPELINE_SOURCE != "trigger" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      changes:
+        - docker/Dockerfile.ci
+    - if: $BUILD_IMAGES == "true"
+
+# Image 3: runner (gitlab-runner + docker-cli)
+image:runner:
+  <<: *docker-build
+  image: docker:26-cli
+  script:
+    - |
+      IMAGE="$CI_REGISTRY_IMAGE/runner"
+      VERSION="${RUNNER_VERSION:-${CI_COMMIT_SHORT_SHA}}"
+
+      docker build \
+        --cache-from "${IMAGE}:latest" \
+        -f docker/Dockerfile.runner \
+        -t "${IMAGE}:${VERSION}" \
+        -t "${IMAGE}:latest" \
+        docker/
+
+      docker push "${IMAGE}:${VERSION}"
+      docker push "${IMAGE}:latest"
+      echo "Pushed: ${IMAGE}:${VERSION}"
+  rules:
+    - if: $CI_PIPELINE_SOURCE != "trigger" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      changes:
+        - docker/Dockerfile.runner
+    - if: $BUILD_IMAGES == "true"
+
+# ============================================================
+# CHART PIPELINE — triggered when charts/** changes
+# ============================================================
+
+chart:lint:
+  stage: lint
+  rules:
+    - if: $CI_PIPELINE_SOURCE != "trigger"
+      changes:
+        - charts/**/*
+  script:
+    - helm lint charts/application
+
+chart:package:
+  stage: build
+  rules:
+    - if: $CI_PIPELINE_SOURCE != "trigger"
+      changes:
+        - charts/**/*
+  script:
+    - CHART_VERSION=$(grep '^version:' charts/application/Chart.yaml | awk '{print $2}')
+    - echo "CHART_VERSION=$CHART_VERSION" >> chart.env
+    - helm package charts/application --destination dist/
+    - echo "Packaged: dist/${CHART_NAME}-${CHART_VERSION}.tgz"
+  artifacts:
+    paths:
+      - dist/
+    reports:
+      dotenv: chart.env
+    expire_in: 1 week
+
+chart:publish:
+  stage: publish
+  needs:
+    - job: chart:package
+      artifacts: true
+  rules:
+    - if: $CI_PIPELINE_SOURCE != "trigger" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      changes:
+        - charts/**/*
+  before_script:
+    - *aws-auth
+  script:
+    - *ecr-login
+    - |
+      if [ -z "$CHART_VERSION" ]; then
+        echo "[ERROR] CHART_VERSION is empty — chart:package artifact may be missing"
+        exit 1
+      fi
+      CHART_REGISTRY="oci://${HELM_CHART_ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com/helm"
+      helm push "dist/${CHART_NAME}-${CHART_VERSION}.tgz" "$CHART_REGISTRY"
+      echo "Published: ${CHART_REGISTRY}/${CHART_NAME}:${CHART_VERSION}"
+
+# ============================================================
+# DEPLOY PIPELINE — triggered by source repos
+# ============================================================
+
+deploy:setup:
+  stage: setup
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "trigger"
+    - if: $CI_PIPELINE_SOURCE == "web"
+  script:
+    - *aws-auth
+    - *ecr-login
+    - *eks-kubeconfig
+    - *sops-setup
+    - |
+      echo "=== Deploy Info ==="
+      echo "Service   : $SERVICE_NAME"
+      echo "Env       : $DEPLOY_ENV"
+      echo "Image tag : $IMAGE_TAG"
+      echo "Cluster   : $EKS_CLUSTER"
+      echo "Migration : ${MIGRATION_ENABLED:-false}"
+
+      # Dry-run: validate all templates render cleanly before applying
+      cd release/
+      export HELMFILE_WORKDIR=$(mktemp -d)
+      IMAGE_TAG=$IMAGE_TAG helmfile \
+        --selector name=$SERVICE_NAME \
+        -e $DEPLOY_ENV \
+        template > /dev/null
+      echo "[OK] Template render passed"
+
+deploy:apply:
+  stage: deploy
+  needs: ["deploy:setup"]
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "trigger"
+    - if: $CI_PIPELINE_SOURCE == "web"
+  environment:
+    name: $DEPLOY_ENV/$SERVICE_NAME
+    url: https://$SERVICE_NAME.$DEPLOY_ENV.example.com
+  before_script:
+    - *aws-auth
+    - *ecr-login
+    - *eks-kubeconfig
+    - *sops-setup
+  script:
+    - |
+      export HELMFILE_WORKDIR=$(mktemp -d)
+
+      echo "[INFO] Deploying ${SERVICE_NAME} → ${DEPLOY_ENV} @ ${IMAGE_TAG}"
+
+      cd release/
+      IMAGE_TAG=$IMAGE_TAG helmfile sync \
+        --selector name=$SERVICE_NAME \
+        -e $DEPLOY_ENV
+
+      echo "[INFO] Deploy complete"
+      echo ""
+      echo "=== Deployed Resources ==="
+      kubectl get deployment,cronjob \
+        -n "${DEPLOY_ENV}" \
+        -l "app.kubernetes.io/instance=${SERVICE_NAME}" \
+        --show-labels
+      echo ""
+      echo "=== Rollout Status ==="
+      kubectl rollout status deployment \
+        -n "${DEPLOY_ENV}" \
+        -l "app.kubernetes.io/instance=${SERVICE_NAME}" \
+        --timeout=120s

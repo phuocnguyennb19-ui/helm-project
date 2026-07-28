@@ -1,0 +1,57 @@
+# Velero — cluster + PV backup/DR to S3
+{{- $env := .Environment.Name }}
+{{- $isProd := eq $env "prod" }}
+{{- $ttl := $isProd | ternary "720h0m0s" "168h0m0s" }}   # prod 30d · non-prod 7d
+
+# AWS object-store + snapshot plugin.
+initContainers:
+  - name: velero-plugin-for-aws
+    image: velero/velero-plugin-for-aws:v1.11.0
+    imagePullPolicy: IfNotPresent
+    volumeMounts:
+      - mountPath: /target
+        name: plugins
+
+# Prefer IRSA over static keys — annotate the SA, keep useSecret false.
+credentials:
+  useSecret: false
+serviceAccount:
+  server:
+    annotations:
+      eks.amazonaws.com/role-arn: arn:aws:iam::<ACCOUNT_ID>:role/velero-{{ $env }}
+
+configuration:
+  backupStorageLocation:
+    - name: default
+      provider: aws
+      bucket: velero-backups-{{ $env }}        # ← tạo bucket trước
+      config:
+        region: ap-southeast-1
+  volumeSnapshotLocation:
+    - name: default
+      provider: aws
+      config:
+        region: ap-southeast-1
+
+# File-level PV backup (Kopia) — cần cho PVC không hỗ trợ CSI snapshot.
+deployNodeAgent: true
+
+# Backup định kỳ hằng ngày.
+schedules:
+  daily-full:
+    disabled: false
+    schedule: "0 2 * * *"
+    template:
+      ttl: {{ $ttl }}
+      includedNamespaces:
+        - "*"
+      storageLocation: default
+
+resources:
+  requests: { cpu: 100m, memory: 256Mi }
+  limits:   { cpu: 500m, memory: 512Mi }
+
+metrics:
+  enabled: true
+  serviceMonitor:
+    enabled: true

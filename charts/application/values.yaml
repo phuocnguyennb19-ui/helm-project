@@ -1,0 +1,243 @@
+replicaCount: 1
+
+global:
+  imageRegistry: ""
+
+image:
+  repository: nginx
+  pullPolicy: IfNotPresent
+  tag: ""
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+# Labels/annotations added to EVERY Kubernetes resource this chart creates
+commonLabels: {}
+commonAnnotations: {}
+
+serviceAccount:
+  create: true
+  automountServiceAccountToken: false
+  annotations: {}
+  name: ""
+
+# Labels added to the Pod template only (not propagated to selectors)
+podLabels: {}
+podAnnotations: {}
+
+podSecurityContext: {}
+  # runAsNonRoot: true
+  # runAsUser: 10001
+  # fsGroup: 10001
+
+securityContext: {}
+  # allowPrivilegeEscalation: false
+  # readOnlyRootFilesystem: true
+  # runAsNonRoot: true
+  # runAsUser: 10001
+  # capabilities:
+  #   drop: [ALL]
+
+# Merged with podSecurityContext / securityContext — lets the chart provide
+# secure defaults that individual services can selectively override
+securityDefaults:
+  podSecurityContext: {}
+  containerSecurityContext: {}
+
+# Override the main container entrypoint
+command: []
+# - "/app"
+args: []
+# - "serve"
+# - "--port=8080"
+
+# Env vars injected into ALL containers (app, workers, cronjobs, initContainers)
+env: []
+# - name: LOG_LEVEL
+#   value: info
+# - name: DB_HOST
+#   valueFrom:
+#     secretKeyRef:
+#       name: db-secret
+#       key: host
+
+# Extra envFrom sources appended after the built-in configmap / secret blocks
+extraEnvFrom: []
+# - secretRef:
+#     name: external-secret
+# - configMapRef:
+#     name: shared-config
+
+# Container lifecycle hooks applied to the main container
+lifecycle: {}
+# preStop:
+#   exec:
+#     command: ["/bin/sh", "-c", "sleep 10"]
+
+# Time given to the pod for graceful shutdown before SIGKILL
+terminationGracePeriodSeconds: 30
+
+networkPolicy:
+  enabled: false
+  policyTypes: []
+  ingress:
+    enabled: true
+    fromIngressNamespace: ""
+    ports: []
+    from: []
+  egress:
+    dns:
+      enabled: false
+      namespaceSelector: {}
+      podSelector: {}
+      port: 53
+    customRules: []
+
+service:
+  type: ClusterIP
+  port: 80
+  targetPort: 8080
+
+# Extra ports exposed on the main container (Prometheus metrics, gRPC, etc.)
+extraPorts: []
+# - name: metrics
+#   containerPort: 9090
+#   protocol: TCP
+# - name: grpc
+#   containerPort: 9000
+#   protocol: TCP
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  hosts: []
+  #   - host: chart-example.local
+  #     paths:
+  #       - path: /
+  #         pathType: Prefix
+  tls: []
+
+resources: {}
+  # Production minimums — adjust per service profiling
+  # requests:
+  #   cpu: 100m
+  #   memory: 128Mi
+  # limits:
+  #   cpu: 500m
+  #   memory: 512Mi
+
+probes:
+  # Probes default to null — a non-null probe MUST include at least one handler
+  # (httpGet / exec / tcpSocket / grpc), otherwise Kubernetes rejects the pod spec.
+  liveness: ~
+  # liveness:
+  #   httpGet:
+  #     path: /healthz
+  #     port: http
+  #   initialDelaySeconds: 10
+  #   periodSeconds: 15
+  #   timeoutSeconds: 3
+  #   failureThreshold: 3
+  readiness: ~
+  # readiness:
+  #   httpGet:
+  #     path: /readyz
+  #     port: http
+  #   initialDelaySeconds: 5
+  #   periodSeconds: 10
+  #   timeoutSeconds: 3
+  #   failureThreshold: 3
+  startup: ~
+  # startup:
+  #   httpGet:
+  #     path: /readyz
+  #     port: http
+  #   failureThreshold: 30
+  #   periodSeconds: 5
+
+autoscaling:
+  enabled: false
+  minReplicas: 1
+  maxReplicas: 10
+  targetCPUUtilizationPercentage: 80
+  targetMemoryUtilizationPercentage: 80
+
+podDisruptionBudget:
+  enabled: false
+  minAvailable: ""
+  maxUnavailable: ""
+
+topologySpreadConstraints: []
+# - maxSkew: 1
+#   topologyKey: topology.kubernetes.io/zone
+#   whenUnsatisfiable: DoNotSchedule
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
+
+extraVolumes: []
+extraVolumeMounts: []
+
+configmap:
+  enabled: false
+  nameOverride: ""
+  data: {}
+
+secret:
+  enabled: false
+  nameOverride: ""
+  data: {}
+
+daemonset:
+  enabled: false
+
+# initContainers run to completion before the main container starts.
+# Common use case: database migrations.
+# When image is omitted the main application image (same tag) is used.
+initContainers: []
+# - name: migration
+#   image:
+#     repository: ""   # optional — defaults to image.repository
+#     tag: ""          # optional — resolved: MIGRATION_IMAGE_TAG → IMAGE_TAG → image.tag → Chart.AppVersion
+#   command: ["./app"]
+#   args: ["migrate", "--up"]
+#   resources:
+#     requests: { cpu: 100m, memory: 128Mi }
+#     limits:   { cpu: 500m, memory: 256Mi }
+
+workers: []
+# - name: consumer
+#   enabled: true
+#   replicaCount: 1
+#   command: ["./app"]
+#   args: ["worker", "--queue=default"]
+#   resources: {}
+#   probes:
+#     liveness: ~    # must include handler (httpGet/exec/tcpSocket) when set
+#     readiness: ~
+#   autoscaling:
+#     enabled: false
+#     minReplicas: 1
+#     maxReplicas: 5
+#     targetCPUUtilizationPercentage: 80
+#   podDisruptionBudget:
+#     enabled: false
+#     minAvailable: 1     # or use maxUnavailable instead
+
+cronjobs: []
+# - name: cleanup
+#   enabled: true
+#   schedule: "0 2 * * *"
+#   command: ["./app"]
+#   args: ["cleanup"]
+#   concurrencyPolicy: Forbid       # Allow | Forbid | Replace
+#   backoffLimit: 1
+#   activeDeadlineSeconds: 1800
+#   successfulJobsHistoryLimit: 3
+#   failedJobsHistoryLimit: 1
+#   startingDeadlineSeconds: 120
+#   restartPolicy: Never
+#   resources: {}

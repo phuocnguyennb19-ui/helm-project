@@ -1,0 +1,30 @@
+# External Secrets Operator — sync secrets from Vault/AWS SM/GCP
+{{- $env := .Environment.Name }}
+{{- $isProd := eq $env "prod" }}
+{{- $r := ternary 2 1 $isProd }}
+
+installCRDs: true
+
+replicaCount: {{ $r }}
+resources:
+  requests: { cpu: 20m, memory: 64Mi }
+  limits:   { cpu: 100m, memory: 256Mi }
+
+webhook:
+  replicaCount: {{ $r }}
+  resources:
+    requests: { cpu: 20m, memory: 64Mi }
+    limits:   { cpu: 100m, memory: 128Mi }
+
+certController:
+  replicaCount: {{ $r }}
+  resources:
+    requests: { cpu: 20m, memory: 64Mi }
+    limits:   { cpu: 100m, memory: 128Mi }
+
+# Ship metrics to Prometheus.
+serviceMonitor:
+  enabled: true
+
+# NOTE: (Cluster)SecretStore là cấu hình cluster-specific (backend Vault/AWS/GCP
+# + auth). Tạo riêng sau khi operator Ready. Xem infra/README.md.

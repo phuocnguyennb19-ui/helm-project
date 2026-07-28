@@ -1,0 +1,38 @@
+# cert-manager — TLS certificate automation
+{{- $env := .Environment.Name }}
+{{- $isProd := eq $env "prod" }}
+{{- $r := ternary 2 1 $isProd }}
+
+# Install cert-manager's own CRDs (Certificate, Issuer, ClusterIssuer...).
+crds:
+  enabled: true
+  keep: true
+
+replicaCount: {{ $r }}
+resources:
+  requests: { cpu: 50m, memory: 128Mi }
+  limits:   { cpu: 200m, memory: 256Mi }
+
+webhook:
+  replicaCount: {{ $r }}
+  resources:
+    requests: { cpu: 20m, memory: 64Mi }
+    limits:   { cpu: 100m, memory: 128Mi }
+
+cainjector:
+  replicaCount: {{ $r }}
+  resources:
+    requests: { cpu: 20m, memory: 128Mi }
+    limits:   { cpu: 100m, memory: 256Mi }
+
+# Ship metrics to Prometheus.
+prometheus:
+  enabled: true
+  servicemonitor:
+    enabled: true
+
+{{- if $isProd }}
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+{{- end }}

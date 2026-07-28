@@ -1,0 +1,107 @@
+# ============================================================
+# Loki — deployment topology (mode / replicas / persistence / gateway)
+# Server config (schema/limits/compactor/storage/ruler) lives in
+# loki/config.yaml.gotmpl. Env sizing via the $size table below.
+#
+# dev / staging → SingleBinary + filesystem PVC  (cheap, simple)
+# prod          → SimpleScalable + S3 object store (durable, HA)
+# ============================================================
+{{- $env := .Environment.Name }}
+{{- $g   := .Values }}
+{{- $sc  := $g.storageClass }}
+
+{{- $size := dict
+  "dev"     (dict "mode" "SingleBinary" "replicas" 1 "storage" "20Gi" "cpuReq" "100m" "memReq" "256Mi" "cpuLim" "500m" "memLim" "512Mi")
+  "staging" (dict "mode" "SingleBinary" "replicas" 1 "storage" "50Gi" "cpuReq" "200m" "memReq" "512Mi" "cpuLim" "1"    "memLim" "1Gi")
+  "prod"    (dict "mode" "SimpleScalable" "replicas" 2 "storage" "50Gi" "cpuReq" "500m" "memReq" "1Gi"  "cpuLim" "1"    "memLim" "2Gi")
+}}
+{{- $c := index $size $env }}
+{{- $isProd := eq $c.mode "SimpleScalable" }}
+
+fullnameOverride: loki
+
+deploymentMode: {{ $c.mode }}
+
+{{- if $isProd }}
+# ── SimpleScalable mode (prod) ──────────────────────────────
+serviceAccount:
+  create: true
+  annotations: {}
+  # eks.amazonaws.com/role-arn: arn:aws:iam::<acct>:role/loki-{{ $env }}
+
+backend:
+  replicas: {{ $c.replicas }}
+  persistence:
+    size: {{ $c.storage }}
+    {{- if $sc }}
+    storageClass: {{ $sc }}
+    {{- end }}
+  resources:
+    requests: { cpu: {{ $c.cpuReq }}, memory: {{ $c.memReq }} }
+    limits:   { cpu: {{ $c.cpuLim }}, memory: {{ $c.memLim }} }
+read:
+  replicas: {{ $c.replicas }}
+  resources:
+    requests: { cpu: {{ $c.cpuReq }}, memory: {{ $c.memReq }} }
+    limits:   { cpu: {{ $c.cpuLim }}, memory: {{ $c.memLim }} }
+write:
+  replicas: {{ $c.replicas }}
+  persistence:
+    size: {{ $c.storage }}
+    {{- if $sc }}
+    storageClass: {{ $sc }}
+    {{- end }}
+  resources:
+    requests: { cpu: {{ $c.cpuReq }}, memory: {{ $c.memReq }} }
+    limits:   { cpu: {{ $c.cpuLim }}, memory: {{ $c.memLim }} }
+# Not used in SimpleScalable mode:
+singleBinary:
+  replicas: 0
+{{- else }}
+# ── SingleBinary mode (dev/staging) ─────────────────────────
+singleBinary:
+  replicas: {{ $c.replicas }}
+  persistence:
+    enabled: true
+    size: {{ $c.storage }}
+    {{- if $sc }}
+    storageClass: {{ $sc }}
+    {{- end }}
+  resources:
+    requests: { cpu: {{ $c.cpuReq }}, memory: {{ $c.memReq }} }
+    limits:   { cpu: {{ $c.cpuLim }}, memory: {{ $c.memLim }} }
+# Disable scalable components in SingleBinary mode.
+backend:
+  replicas: 0
+read:
+  replicas: 0
+write:
+  replicas: 0
+{{- end }}
+
+# nginx gateway — stable in-cluster entrypoint used by Grafana/Alloy.
+gateway:
+  enabled: true
+  replicas: {{ ternary 2 1 $isProd }}
+  resources:
+    requests: { cpu: 50m, memory: 64Mi }
+    limits:   { cpu: 200m, memory: 128Mi }
+
+# Subcharts we don't run here (metrics via kube-prometheus-stack; caches
+# only needed at higher scale).
+monitoring:
+  selfMonitoring:
+    enabled: false
+    grafanaAgent:
+      installOperator: false
+lokiCanary:
+  enabled: {{ $isProd }}
+test:
+  enabled: false
+chunksCache:
+  enabled: {{ $isProd }}
+{{- if $isProd }}
+  allocatedMemory: 2048
+{{- end }}
+resultsCache:
+  enabled: {{ $isProd }}

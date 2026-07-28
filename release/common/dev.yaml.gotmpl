@@ -1,0 +1,36 @@
+# ============================================================
+# Common settings for DEV environment
+# ============================================================
+
+global:
+  imageRegistry: "harbor.dev.viettq.com"
+
+# Reduced replica count for dev — cost optimisation
+replicaCount: 1
+
+autoscaling:
+  enabled: false
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 128Mi
+  limits:
+    cpu: 300m
+    memory: 256Mi
+
+podDisruptionBudget:
+  enabled: false
+
+networkPolicy:
+  enabled: true
+  ingress:
+    enabled: true
+    fromIngressNamespace: "infra"
+
+ingress:
+  enabled: true
+  className: "nginx-dev"
+  annotations:
+    kubernetes.io/ingress.class: nginx-dev
+    nginx.ingress.kubernetes.io/ssl-redirect: "false"

@@ -1,0 +1,142 @@
+# ============================================================
+# PostgreSQL — primary relational store (shared platform DB)
+# Chart: bitnami/postgresql · ns `database`
+#
+# Topology:
+#   dev/staging → architecture=standalone (1 primary)
+#   prod        → architecture=replication (1 primary + N sync replicas)
+#
+# ⚠ Bitnami image caveat (2025+): docker.io/bitnami keeps only `latest`.
+#   Pin via a mirror: set global.imageRegistry to your Harbor proxy-cache
+#   (harbor.<domain>, project `bitnami`). Placeholder below defaults to
+#   docker.io — override in prod. See README.md.
+#
+# Secrets (SOPS → .Values.secrets.postgresql.*):
+#   postgresPassword  → superuser
+#   password          → app user (username below)
+#   replicationPassword → streaming replication user (prod)
+#
+# What lives where:
+#   values.yaml.gotmpl → topology, sizing, HA, backups, metrics
+#   Secret (SOPS)      → all passwords (never in values)
+#   config/            → postgresql.conf tunables via primary.configuration
+#
+# For large-scale prod, graduate to the CloudNativePG operator (see README).
+# ============================================================
+{{- $env    := .Environment.Name }}
+{{- $g      := .Values }}
+{{- $sc     := $g.storageClass }}
+{{- $isProd := eq $env "prod" }}
+
+{{- $size := dict
+  "dev"     (dict "arch" "standalone"  "replicas" 0 "storage" "10Gi"  "cpuReq" "100m" "memReq" "256Mi" "cpuLim" "500m" "memLim" "512Mi" "maxConn" 100 "shared" "128MB" "cache" "384MB")
+  "staging" (dict "arch" "standalone"  "replicas" 0 "storage" "20Gi"  "cpuReq" "250m" "memReq" "512Mi" "cpuLim" "1"    "memLim" "1Gi"   "maxConn" 150 "shared" "256MB" "cache" "768MB")
+  "prod"    (dict "arch" "replication" "replicas" 2 "storage" "100Gi" "cpuReq" "500m" "memReq" "1Gi"   "cpuLim" "2"    "memLim" "4Gi"   "maxConn" 300 "shared" "1GB"   "cache" "3GB")
+}}
+{{- $c := index $size $env }}
+
+fullnameOverride: postgresql
+
+# For prod, override this in prod secrets/values to your Harbor mirror.
+global:
+  imageRegistry: ""                    # "" = docker.io ; set to harbor.<domain> in prod
+  postgresql:
+    auth:
+      username: appuser
+      database: appdb
+      # Passwords come from the SOPS-provisioned existing secret below.
+      existingSecret: postgresql
+      secretKeys:
+        adminPasswordKey: postgres-password
+        userPasswordKey: password
+        replicationPasswordKey: replication-password
+
+architecture: {{ $c.arch }}
+
+# ── The secret consumed via existingSecret above (rendered from SOPS) ──
+# Rendered as an extra manifest so passwords never appear in plain values.
+extraDeploy:
+  - apiVersion: v1
+    kind: Secret
+    metadata:
+      name: postgresql
+      namespace: database
+      labels:
+        app.kubernetes.io/managed-by: helmfile
+    type: Opaque
+    stringData:
+      postgres-password:    {{ .Values.secrets.postgresql.postgresPassword    | quote }}
+      password:             {{ .Values.secrets.postgresql.password             | quote }}
+      replication-password: {{ .Values.secrets.postgresql.replicationPassword  | quote }}
+
+# ── Primary ─────────────────────────────────────────────────
+primary:
+  persistence:
+    enabled: true
+    size: {{ $c.storage }}
+    {{- if $sc }}
+    storageClass: {{ $sc }}
+    {{- end }}
+  resources:
+    requests: { cpu: {{ $c.cpuReq }}, memory: {{ $c.memReq }} }
+    limits:   { cpu: {{ $c.cpuLim }}, memory: {{ $c.memLim }} }
+  # ── Custom config: mounted as ConfigMap from config/ (not inlined) ──
+  # extendedConfiguration → conf.d/override.conf ; pgHbaConfiguration → pg_hba.conf.
+  # The static hardening/logging/WAL block lives in config/postgresql.conf;
+  # only the memory-sized knobs are appended per-env from the $size table.
+  extendedConfiguration: |
+{{ readFile "config/postgresql.conf" | indent 4 }}
+    # ── env-sized (from $size) ──
+    max_connections = {{ $c.maxConn }}
+    shared_buffers = {{ $c.shared }}
+    effective_cache_size = {{ $c.cache }}
+    ssl = {{ $isProd | ternary "on" "off" }}
+  pgHbaConfiguration: |
+{{ readFile "config/pg_hba.conf" | indent 4 }}
+  pdb:
+    create: {{ $isProd }}
+    maxUnavailable: 1
+  podAntiAffinityPreset: {{ $isProd | ternary "hard" "soft" }}
+
+# ── Read replicas (prod, streaming replication) ─────────────
+{{- if $isProd }}
+readReplicas:
+  replicaCount: {{ $c.replicas }}
+  persistence:
+    enabled: true
+    size: {{ $c.storage }}
+    {{- if $sc }}
+    storageClass: {{ $sc }}
+    {{- end }}
+  resources:
+    requests: { cpu: {{ $c.cpuReq }}, memory: {{ $c.memReq }} }
+    limits:   { cpu: {{ $c.cpuLim }}, memory: {{ $c.memLim }} }
+  pdb:
+    create: true
+    maxUnavailable: 1
+{{- end }}
+
+# ── Hardening (rootless, restricted PSA) ────────────────────
+primary.podSecurityContext:
+  enabled: true
+  fsGroup: 1001
+containerSecurityContext:
+  enabled: true
+  runAsUser: 1001
+  runAsNonRoot: true
+  allowPrivilegeEscalation: false
+  seccompProfile: { type: RuntimeDefault }
+  capabilities: { drop: [ ALL ] }
+
+# ── Backups: rely on Velero PV snapshots + logical dump CronJob (README) ──
+# Point-in-time base backups to MinIO/S3 recommended via pgBackRest sidecar
+# (out of scope of this chart) — documented in README.md.
+
+# ── Metrics ─────────────────────────────────────────────────
+metrics:
+  enabled: true
+  serviceMonitor:
+    enabled: true
+    labels:
+      release: kube-prometheus-stack
+  # Shipped exporter rules; wire PrometheusRule via kube-prometheus-stack.

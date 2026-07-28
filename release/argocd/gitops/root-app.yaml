@@ -1,0 +1,33 @@
+# ============================================================
+# App-of-Apps ROOT — apply MỘT lần, sau đó argocd tự quản phần còn lại từ git.
+#   kubectl apply -f release/argocd/gitops/root-app.yaml
+#
+# Nó sync thư mục bootstrap/ (AppProject + ApplicationSet). ApplicationSet lại
+# sinh 1 Application cho mỗi app-tier service trong apps/*.
+#
+# ⚠ Thay <GIT_REPO> bằng URL repo git thật (nơi chứa thư mục này).
+# ============================================================
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: platform-bootstrap
+  namespace: infra                      # ns nơi argocd chạy
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default                      # dùng project mặc định để tránh chicken-egg
+  source:
+    repoURL: https://gitlab.com/myorg/helm-project-v2.git   # <GIT_REPO>
+    targetRevision: main
+    path: release/argocd/gitops/bootstrap
+    directory:
+      recurse: true
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: infra
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - ApplyOutOfSyncOnly=true

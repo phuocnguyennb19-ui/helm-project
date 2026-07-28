@@ -1,0 +1,50 @@
+Release: {{ .Release.Name }}
+Chart:   {{ .Chart.Name }}-{{ .Chart.Version }}
+Image:   {{ include "application.image" . }}
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+{{- if .Values.ingress.enabled }}
+Ingress:
+{{- range .Values.ingress.hosts }}
+  http{{ if $.Values.ingress.tls }}s{{ end }}://{{ .host }}
+{{- end }}
+{{- else if contains "NodePort" .Values.service.type }}
+  export NODE_PORT=$(kubectl get svc {{ include "application.fullname" . }} -n {{ include "application.namespace" . }} -o jsonpath='{.spec.ports[0].nodePort}')
+  export NODE_IP=$(kubectl get nodes -o jsonpath='{.items[0].status.addresses[0].address}')
+  echo "http://$NODE_IP:$NODE_PORT"
+{{- else }}
+  kubectl port-forward svc/{{ include "application.fullname" . }} 8080:{{ .Values.service.port }} -n {{ include "application.namespace" . }}
+  # Open: http://localhost:8080
+{{- end }}
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Health check:
+  kubectl get pod -n {{ include "application.namespace" . }} -l "{{ include "application.selectorLabels" . | replace ": " "=" | replace "\n" "," }}"
+
+{{- if .Values.workers }}
+Workers deployed:
+{{- range .Values.workers }}
+{{- if .enabled }}
+  • {{ include "application.fullname" $ }}-{{ .name }}
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{- if .Values.cronjobs }}
+CronJobs deployed:
+{{- range .Values.cronjobs }}
+{{- if .enabled }}
+  • {{ include "application.fullname" $ }}-{{ .name }}  ({{ .schedule }})
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{- if and .Values.secret .Values.secret.enabled }}
+
+⚠  Secret management:
+   This release uses a Kubernetes Secret ({{ include "application.secretName" . }}).
+   Ensure env.secret.yaml is SOPS-encrypted before committing:
+     sops --encrypt --in-place releases/<env>/{{ .Release.Name }}/env.secret.yaml
+{{- end }}

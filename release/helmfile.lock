@@ -1,0 +1,97 @@
+version: v1.4.2
+dependencies:
+  - name: alloy
+    repository: https://grafana.github.io/helm-charts
+    version: 1.11.0
+  - name: argo-cd
+    repository: https://argoproj.github.io/argo-helm
+    version: 7.8.0
+  - name: cert-manager
+    repository: https://charts.jetstack.io
+    version: v1.21.0
+  - name: clickhouse
+    repository: https://charts.bitnami.com/bitnami
+    version: 9.4.4
+  - name: cluster-autoscaler
+    repository: https://kubernetes.github.io/autoscaler
+    version: 9.46.6
+  - name: external-dns
+    repository: https://kubernetes-sigs.github.io/external-dns/
+    version: 1.16.1
+  - name: external-secrets
+    repository: https://charts.external-secrets.io
+    version: 2.8.0
+  - name: falco
+    repository: https://falcosecurity.github.io/charts
+    version: 6.0.0
+  - name: grafana
+    repository: https://grafana.github.io/helm-charts
+    version: 8.15.0
+  - name: harbor
+    repository: https://helm.goharbor.io
+    version: 1.17.0
+  - name: ingress-nginx
+    repository: https://kubernetes.github.io/ingress-nginx
+    version: 4.15.1
+  - name: kafka
+    repository: https://charts.bitnami.com/bitnami
+    version: 32.2.10
+  - name: keda
+    repository: https://kedacore.github.io/charts
+    version: 2.17.0
+  - name: kong
+    repository: https://charts.konghq.com
+    version: 2.51.0
+  - name: kube-prometheus-stack
+    repository: https://prometheus-community.github.io/helm-charts
+    version: 87.19.1
+  - name: kyverno
+    repository: https://kyverno.github.io/kyverno/
+    version: 3.8.2
+  - name: loki
+    repository: https://grafana.github.io/helm-charts
+    version: 7.1.0
+  - name: metrics-server
+    repository: https://kubernetes-sigs.github.io/metrics-server/
+    version: 3.13.1
+  - name: mimir-distributed
+    repository: https://grafana.github.io/helm-charts
+    version: 5.7.0
+  - name: minio
+    repository: https://charts.min.io/
+    version: 5.4.0
+  - name: opensearch
+    repository: https://opensearch-project.github.io/helm-charts
+    version: 3.7.0
+  - name: opensearch-dashboards
+    repository: https://opensearch-project.github.io/helm-charts
+    version: 3.7.0
+  - name: opentelemetry-collector
+    repository: https://open-telemetry.github.io/opentelemetry-helm-charts
+    version: 0.165.0
+  - name: postgresql
+    repository: https://charts.bitnami.com/bitnami
+    version: 16.7.4
+  - name: redis
+    repository: https://charts.bitnami.com/bitnami
+    version: 20.11.3
+  - name: reloader
+    repository: https://stakater.github.io/stakater-charts
+    version: 2.2.14
+  - name: sealed-secrets
+    repository: https://bitnami.github.io/sealed-secrets
+    version: 2.17.0
+  - name: tempo
+    repository: https://grafana.github.io/helm-charts
+    version: 1.24.4
+  - name: trivy-operator
+    repository: https://aquasecurity.github.io/helm-charts/
+    version: 0.34.0
+  - name: vault
+    repository: https://helm.releases.hashicorp.com
+    version: 0.30.0
+  - name: velero
+    repository: https://vmware-tanzu.github.io/helm-charts
+    version: 12.1.0
+digest: sha256:a323a3a7544b134cba2a5299d97dd042c70b6033bca0c6d671fdf8b3ffcd2735
+generated: "2026-07-28T11:11:23.019549+07:00"

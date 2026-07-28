@@ -1,0 +1,75 @@
+# ingress-nginx — ingress controller
+# Creates IngressClass "nginx-<env>" to match apps/ + infra/ annotations.
+{{- $env := .Environment.Name }}
+{{- $isProd := eq $env "prod" }}
+{{- $replicas := $isProd | ternary 3 (eq $env "staging" | ternary 2 1) }}
+
+controller:
+  ingressClassResource:
+    name: nginx-{{ $env }}
+    enabled: true
+    default: false
+    controllerValue: "k8s.io/ingress-nginx-{{ $env }}"
+  ingressClass: nginx-{{ $env }}
+
+  # PROD-SECURITY: snippet annotations là bề mặt RCE/file-read (CVE-2021-25742,
+  # CVE-2023-5044...). GIỮ TẮT. Security headers set ở controller-level qua
+  # addHeaders bên dưới (không cần snippet trong Ingress của app).
+  allowSnippetAnnotations: false
+
+  # Global security headers cho MỌI ingress (thay cho configuration-snippet).
+  addHeaders:
+    X-Frame-Options: "DENY"
+    X-Content-Type-Options: "nosniff"
+    X-XSS-Protection: "1; mode=block"
+    Referrer-Policy: "strict-origin-when-cross-origin"
+    Content-Security-Policy: "default-src 'self'"
+
+  replicaCount: {{ $replicas }}
+
+  service:
+    type: LoadBalancer
+    annotations:
+      # AWS NLB. Đổi theo cloud provider nếu không phải EKS.
+      service.beta.kubernetes.io/aws-load-balancer-type: nlb
+      service.beta.kubernetes.io/aws-load-balancer-scheme: internet-facing
+
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits:   { cpu: 500m, memory: 512Mi }
+
+  metrics:
+    enabled: true
+    serviceMonitor:
+      enabled: true
+
+{{- if ne $env "dev" }}
+  autoscaling:
+    enabled: true
+    minReplicas: {{ $replicas }}
+    maxReplicas: {{ $isProd | ternary 6 4 }}
+    targetCPUUtilizationPercentage: 70
+{{- end }}
+
+{{- if $isProd }}
+  podDisruptionBudget:
+    enabled: true
+    minAvailable: 1
+{{- end }}
+
+  config:
+    # Chỉ tin forwarded headers từ LB nội bộ (tránh spoof IP). Đổi CIDR theo VPC.
+    use-forwarded-headers: "true"
+    proxy-real-ip-cidr: "10.0.0.0/8,172.16.0.0/12"
+    enable-real-ip: "true"
+    ssl-redirect: "true"
+    # HSTS (ép HTTPS 2 năm, gồm subdomain).
+    hsts: "true"
+    hsts-max-age: "63072000"
+    hsts-include-subdomains: "true"
+    # TLS 1.2+ only, ẩn version banner, chặn snippet ở mức config.
+    ssl-protocols: "TLSv1.2 TLSv1.3"
+    server-tokens: "false"
+    annotations-risk-level: "Critical"     # chặn annotation nguy hiểm còn sót
+    # Giới hạn body + buffer chống abuse.
+    proxy-body-size: "8m"

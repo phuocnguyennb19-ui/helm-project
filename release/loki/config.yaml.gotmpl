@@ -1,0 +1,74 @@
+# ============================================================
+# Loki — server config (schema / limits / compactor / storage / ruler)
+# Merged into the release on top of values.yaml.gotmpl (which owns the
+# deployment topology: mode, replicas, persistence, gateway).
+# ============================================================
+{{- $env    := .Environment.Name }}
+{{- $g      := .Values }}
+{{- $isProd := eq $env "prod" }}
+{{- $ret    := index (dict "dev" "72h" "staging" "168h" "prod" "720h") $env }}
+
+loki:
+  auth_enabled: false        # single-tenant; front with mTLS/authproxy if multi-tenant
+
+  commonConfig:
+    replication_factor: {{ ternary 3 1 $isProd }}
+
+  schemaConfig:
+    configs:
+      - from: "2024-04-01"
+        store: tsdb
+        object_store: {{ ternary "s3" "filesystem" $isProd }}
+        schema: v13
+        index:
+          prefix: loki_index_
+          period: 24h
+
+  limits_config:
+    retention_period: {{ $ret }}
+    reject_old_samples: true
+    reject_old_samples_max_age: 168h
+    max_cache_freshness_per_query: 10m
+    split_queries_by_interval: 15m
+    ingestion_rate_mb: 10
+    ingestion_burst_size_mb: 20
+    volume_enabled: true
+    # Per-stream / query guardrails (tune per tenant scale).
+    max_query_series: 5000
+    max_query_parallelism: 32
+    max_streams_per_user: 0          # 0 = unlimited (single-tenant)
+
+  compactor:
+    retention_enabled: true
+    delete_request_store: {{ ternary "s3" "filesystem" $isProd }}
+    compaction_interval: 10m
+    retention_delete_delay: 2h
+
+  # Ruler — evaluate LogQL alerting/recording rules and push to Alertmanager.
+  # Rules are loaded from ConfigMaps by the chart's sidecar (see values).
+  rulerConfig:
+    alertmanager_url: http://kube-prometheus-stack-alertmanager.{{ $g.namespace }}.svc.{{ $g.clusterDomain }}:9093
+    enable_alertmanager_v2: true
+    enable_api: true
+
+  podAnnotations:
+    prometheus.io/scrape: "true"
+
+{{- if $isProd }}
+  # ── Object store (prod) — buckets provisioned out-of-band (Terraform) ──
+  storage:
+    type: s3
+    bucketNames:
+      chunks: loki-chunks-{{ $env }}
+      ruler: loki-ruler-{{ $env }}
+      admin: loki-admin-{{ $env }}
+    s3:
+      region: ap-southeast-1
+      endpoint: null              # non-null only for S3-compatible (MinIO/Ceph)
+      # Prefer IRSA (serviceAccount annotation in values.yaml.gotmpl) over
+      # static keys; only inject accessKeyId/secretAccessKey via SOPS if needed.
+{{- else }}
+  # dev / staging — local filesystem (no cloud).
+  storage:
+    type: filesystem
+{{- end }}

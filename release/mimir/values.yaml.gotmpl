@@ -1,0 +1,129 @@
+# ============================================================
+# Grafana Mimir — long-term, horizontally-scalable Prometheus storage
+# Chart: grafana/mimir-distributed · ns `observability`
+#
+# Role: Prometheus (kube-prometheus-stack) remote_writes here for durable,
+# de-duplicated, long-retention metrics; Grafana adds Mimir as a Prometheus
+# datasource for historical queries. Object store = MinIO (S3-compatible).
+#
+# Deployment topology (chart deploymentMode):
+#   dev/staging → monolith  (single `mimir-backend`-style target, 1 replica)
+#   prod        → distributed microservices (per-component replicas + zone-aware)
+#
+# Config split:
+#   values.yaml.gotmpl → topology, replicas, resources, gateway/ingress
+#   config.yaml.gotmpl → mimir.structuredConfig (limits, blocks_storage, ruler)
+#   Secret (SOPS)      → S3 access/secret keys via extraEnvFrom (minio user)
+#
+# Why remote_write instead of federation: single global query view, tenant
+# limits, compaction, and retention decoupled from Prometheus local TSDB.
+# ============================================================
+{{- $env    := .Environment.Name }}
+{{- $g      := .Values }}
+{{- $sc     := $g.storageClass }}
+{{- $isProd := eq $env "prod" }}
+
+{{- $size := dict
+  "dev"     (dict "mode" "monolith"     "replicas" 1 "storage" "10Gi" "cpuReq" "200m" "memReq" "512Mi" "cpuLim" "1"  "memLim" "1Gi")
+  "staging" (dict "mode" "monolith"     "replicas" 1 "storage" "20Gi" "cpuReq" "300m" "memReq" "1Gi"   "cpuLim" "1"  "memLim" "2Gi")
+  "prod"    (dict "mode" "distributed"  "replicas" 3 "storage" "50Gi" "cpuReq" "500m" "memReq" "2Gi"   "cpuLim" "2"  "memLim" "4Gi")
+}}
+{{- $c := index $size $env }}
+
+# deploymentMode: monolithic collapses all targets into one Deployment for
+# non-prod; distributed splits ingester/querier/etc. for prod scale.
+deploymentMode: {{ $isProd | ternary "distributed" "monolithic" }}
+
+fullnameOverride: mimir
+
+# ── S3 credentials (SOPS) injected as env, referenced by structuredConfig ──
+global:
+  extraEnv:
+    - name: AWS_ACCESS_KEY_ID
+      value: mimir
+    - name: AWS_SECRET_ACCESS_KEY
+      value: {{ .Values.secrets.minio.mimirSecretKey | quote }}
+
+# ── Common per-component storage class ──────────────────────
+mimir:
+  # structuredConfig is provided by config.yaml.gotmpl (merged by the release).
+  # Kept empty here so the two files don't fight over the same key.
+  structuredConfig: {}
+
+# ── Monolithic (dev/staging) ────────────────────────────────
+{{- if not $isProd }}
+monolithic:
+  replicas: {{ $c.replicas }}
+  resources:
+    requests: { cpu: {{ $c.cpuReq }}, memory: {{ $c.memReq }} }
+    limits:   { cpu: {{ $c.cpuLim }}, memory: {{ $c.memLim }} }
+  persistentVolume:
+    enabled: true
+    size: {{ $c.storage }}
+    {{- if $sc }}
+    storageClass: {{ $sc }}
+    {{- end }}
+# Disable microservice components in monolithic mode (chart handles most, but
+# be explicit about the heavy stateful ones for non-prod cost).
+{{- end }}
+
+# ── Distributed (prod) — per-component sizing ───────────────
+{{- if $isProd }}
+ingester:
+  replicas: {{ $c.replicas }}
+  zoneAwareReplication:
+    enabled: true
+  persistentVolume:
+    size: {{ $c.storage }}
+    {{- if $sc }}
+    storageClass: {{ $sc }}
+    {{- end }}
+  resources:
+    requests: { cpu: {{ $c.cpuReq }}, memory: {{ $c.memReq }} }
+    limits:   { cpu: {{ $c.cpuLim }}, memory: {{ $c.memLim }} }
+store_gateway:
+  replicas: {{ $c.replicas }}
+  zoneAwareReplication:
+    enabled: true
+  persistentVolume:
+    size: {{ $c.storage }}
+    {{- if $sc }}
+    storageClass: {{ $sc }}
+    {{- end }}
+distributor:
+  replicas: 2
+querier:
+  replicas: 2
+query_frontend:
+  replicas: 2
+compactor:
+  replicas: 1
+  persistentVolume:
+    size: {{ $c.storage }}
+    {{- if $sc }}
+    storageClass: {{ $sc }}
+    {{- end }}
+{{- end }}
+
+# ── Gateway (Prometheus remote_write + Grafana read target) ──
+# nginx front-door: http://mimir-gateway.observability.svc/api/v1/push
+gateway:
+  enabledNonEnterprise: true
+  replicas: {{ $isProd | ternary 2 1 }}
+  ingress:
+    enabled: false                    # keep internal; expose via Grafana only
+
+# ── Bundled dependencies OFF (we bring our own) ─────────────
+minio:
+  enabled: false                      # use the shared release/minio release
+metaMonitoring:
+  serviceMonitor:
+    enabled: true
+    labels:
+      release: kube-prometheus-stack
+  grafanaAgent:
+    enabled: false                    # we already run Alloy/otel-collector
+
+# Rollout smoothing for stateful components on upgrade.
+rollout_operator:
+  enabled: {{ $isProd }}

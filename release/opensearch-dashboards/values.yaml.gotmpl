@@ -1,0 +1,77 @@
+# ============================================================
+# OpenSearch Dashboards — UI for OpenSearch
+# Chart: opensearch/opensearch-dashboards
+#
+# Connects to the cluster at https://opensearch-cluster-master:9200
+# Exposed via Ingress at dashboards.<domain> (TLS in staging/prod).
+# ============================================================
+{{- $env := .Environment.Name }}
+{{- $g   := .Values }}
+{{- $ns  := $g.namespace }}
+{{- $dom := $g.clusterDomain }}
+
+{{- $size := dict
+  "dev"     (dict "replicas" 1 "cpuReq" "100m" "memReq" "256Mi" "cpuLim" "500m" "memLim" "512Mi" "ha" false)
+  "staging" (dict "replicas" 1 "cpuReq" "200m" "memReq" "512Mi" "cpuLim" "1"    "memLim" "1Gi"   "ha" false)
+  "prod"    (dict "replicas" 2 "cpuReq" "200m" "memReq" "512Mi" "cpuLim" "1"    "memLim" "1Gi"   "ha" true)
+}}
+{{- $c := index $size $env }}
+
+opensearchHosts: "https://opensearch-cluster-master.{{ $ns }}.svc.{{ $dom }}:9200"
+
+replicaCount: {{ $c.replicas }}
+
+resources:
+  requests: { cpu: {{ $c.cpuReq }}, memory: {{ $c.memReq }} }
+  limits:   { cpu: {{ $c.cpuLim }}, memory: {{ $c.memLim }} }
+
+# Dashboards → OpenSearch auth. Credentials come from a SOPS secret,
+# never inline.
+extraEnvs:
+  - name: OPENSEARCH_USERNAME
+    value: admin
+  - name: OPENSEARCH_PASSWORD
+    valueFrom:
+      secretKeyRef:
+        name: opensearch-admin
+        key: password
+
+config:
+  opensearch_dashboards.yml: |
+    server.name: opensearch-dashboards
+    server.host: "0.0.0.0"
+    # dev: bỏ verify (demo cert) · staging/prod: verify đầy đủ (yêu cầu CA thật).
+    opensearch.ssl.verificationMode: {{ eq $env "dev" | ternary "none" "full" }}
+    opensearch.requestHeadersWhitelist: [authorization, securitytenant]
+
+{{- if $c.ha }}
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+{{- end }}
+
+securityContext:
+  runAsNonRoot: true
+  runAsUser: 1000
+podSecurityContext:
+  fsGroup: 1000
+
+ingress:
+  enabled: true
+  ingressClassName: {{ $g.ingressClass }}
+  annotations:
+    nginx.ingress.kubernetes.io/ssl-redirect: {{ eq $env "dev" | ternary "\"false\"" "\"true\"" }}
+  hosts:
+    - host: dashboards.{{ $g.ingressDomain }}
+      paths:
+        - path: /
+          # Empty backend → chart defaults to this release's service + port.
+          backend:
+            serviceName: ""
+            servicePort: ""
+{{- if ne $env "dev" }}
+  tls:
+    - secretName: opensearch-dashboards-tls
+      hosts:
+        - dashboards.{{ $g.ingressDomain }}
+{{- end }}

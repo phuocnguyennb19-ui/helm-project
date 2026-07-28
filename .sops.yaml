@@ -1,4 +1,38 @@
+# SOPS configuration
+# Docs: https://github.com/getsops/sops
+#
+# Key priority (từ trên xuống):
+#   1. age  — local dev, CI/CD
+#   2. AWS KMS — production (recommended for prod; add ARN below)
+#
+# Tạo age key:
+#   age-keygen -o ~/.config/sops/age/keys.txt
+#   export SOPS_AGE_KEY_FILE=~/.config/sops/age/keys.txt
+#
+# Workflow:
+#   Encrypt:   sops --encrypt --in-place releases/dev/be-payment/env.secret.yaml
+#   Decrypt:   sops --decrypt releases/dev/be-payment/env.secret.yaml
+#   Edit:      sops releases/dev/be-payment/env.secret.yaml
+#
+# IMPORTANT — encrypted_suffix removed intentionally:
+#   Without encrypted_suffix/encrypted_regex, SOPS encrypts ALL string/bool/int
+#   values in the file (default behavior). Key names remain visible for review.
+#   Using encrypted_suffix: _encrypted would only encrypt keys whose names end
+#   with that literal string — since our keys are DB_PASSWORD, JWT_SECRET etc.,
+#   none of them would be encrypted. Removing it is the correct fix.
+
 creation_rules:
-  # Encrypt all secrets.yaml files with this PGP key
-  - path_regex: .*/secrets\.yaml$
-    pgp: "1234567890ABCDEF1234567890ABCDEF12345678"
+  - path_regex: .
+
+    # age public key — replace with your team's actual key
+    # Generate: age-keygen 2>/dev/null | grep "public key" | awk '{print $NF}'
+    age: >-
+      age199t5762rgtsa47yamz6ux86jpm6df95ewq5wuug9cahudgf73dmqx9dse9
+
+    # AWS KMS — recommended for production environments
+    # Allows any CI role that can assume the SOPS KMS role to decrypt without
+    # needing the age private key.
+    # kms:
+    #   - arn: arn:aws:kms:ap-southeast-1:123456789012:key/mrk-xxxxxxxx
+    #     role: arn:aws:iam::123456789012:role/sops-kms-role
+    #     aws_profile: production

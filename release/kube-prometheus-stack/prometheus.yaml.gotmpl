@@ -1,0 +1,146 @@
+# ============================================================
+# kube-prometheus-stack — Prometheus server
+# Merged into the release on top of values.yaml.gotmpl.
+# Sizing/retention/storage per env via the $size table below.
+# ============================================================
+{{- $env := .Environment.Name }}
+{{- $g   := .Values }}
+{{- $sc  := $g.storageClass }}
+{{- $domain := $g.ingressDomain | default "example.com" }}
+
+{{- $size := dict
+  "dev"     (dict "replicas" 1 "retention" "2d"  "storage" "10Gi"  "cpuReq" "150m" "memReq" "512Mi" "cpuLim" "1" "memLim" "1536Mi" "ha" false "persist" true)
+  "staging" (dict "replicas" 1 "retention" "7d"  "storage" "30Gi"  "cpuReq" "300m" "memReq" "1Gi"   "cpuLim" "1" "memLim" "2Gi"    "ha" false "persist" true)
+  "prod"    (dict "replicas" 2 "retention" "15d" "storage" "100Gi" "cpuReq" "1"    "memReq" "4Gi"   "cpuLim" "2" "memLim" "8Gi"    "ha" true  "persist" true)
+}}
+{{- $c := index $size $env }}
+{{- $isProd := $c.ha }}
+
+# ── Chart default alerting/recording rules ──────────────────
+# Ship the curated kube/node/prometheus rules; attach a runbook base URL
+# and a common `env` label so alerts route/annotate consistently.
+defaultRules:
+  create: true
+  runbookUrl: https://runbooks.prometheus-operator.dev/runbooks
+  labels:
+    env: {{ $env }}
+  # Silence rules that are noisy on managed/single-node clusters.
+  disabled:
+    {{- if ne $env "prod" }}
+    KubeControllerManagerDown: true
+    KubeSchedulerDown: true
+    {{- end }}
+    Watchdog: false
+
+prometheus:
+  prometheusSpec:
+    replicas: {{ $c.replicas }}
+    retention: {{ $c.retention }}
+    retentionSize: "{{ trimSuffix "Gi" $c.storage }}GB"
+    scrapeInterval: 30s
+    scrapeTimeout: 10s
+    evaluationInterval: 30s
+    logLevel: info
+    logFormat: logfmt
+
+    # Identify this Prometheus in federated/remote-write and alert payloads.
+    externalLabels:
+      cluster: {{ $env }}
+      env: {{ $env }}
+    externalUrl: https://prometheus.{{ $env }}.{{ $domain }}
+
+    # Feature flags:
+    #   exemplar-storage           → store trace exemplars (metrics → Tempo)
+    #   memory-snapshot-on-shutdown→ faster restarts (skip WAL replay)
+    enableFeatures:
+      - exemplar-storage
+      - memory-snapshot-on-shutdown
+    walCompression: true
+
+    # Security: no remote admin/delete API; TSDB write is via the operator.
+    enableAdminAPI: false
+
+    # Accept remote_write from Tempo's metrics-generator (RED / service-graph).
+    enableRemoteWriteReceiver: true
+
+    # Discover ServiceMonitors/PodMonitors/Rules from ALL namespaces so Loki,
+    # Tempo, OTel, OpenSearch and app services get scraped.
+    serviceMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    probeSelectorNilUsesHelmValues: false
+    serviceMonitorNamespaceSelector: {}
+    podMonitorNamespaceSelector: {}
+    ruleNamespaceSelector: {}
+    probeNamespaceSelector: {}
+
+    resources:
+      requests: { cpu: {{ $c.cpuReq }}, memory: {{ $c.memReq }} }
+      limits:   { cpu: {{ $c.cpuLim }}, memory: {{ $c.memLim }} }
+{{- if $c.persist }}
+    storageSpec:
+      volumeClaimTemplate:
+        spec:
+          {{- if $sc }}
+          storageClassName: {{ $sc }}
+          {{- end }}
+          accessModes: ["ReadWriteOnce"]
+          resources:
+            requests:
+              storage: {{ $c.storage }}
+{{- end }}
+{{- if $isProd }}
+    # Spread the replicas across nodes/zones for HA.
+    podAntiAffinity: soft
+    podAntiAffinityTopologyKey: kubernetes.io/hostname
+    topologySpreadConstraints:
+      - maxSkew: 1
+        topologyKey: topology.kubernetes.io/zone
+        whenUnsatisfiable: ScheduleAnyway
+        labelSelector:
+          matchLabels:
+            app.kubernetes.io/name: prometheus
+
+    # ── Long-term storage (prod) → Grafana Mimir ────────────
+    # Ship samples to the in-cluster Mimir gateway for durable, long-retention
+    # metrics (backed by MinIO S3). Grafana queries Mimir as the historical
+    # Prometheus datasource. Single-tenant → no auth header; front with an
+    # authproxy + basic-auth secret if multitenancy is enabled in Mimir.
+    remoteWrite:
+      - url: http://mimir-gateway.observability.svc.{{ $g.clusterDomain }}/api/v1/push
+        headers:
+          X-Scope-OrgID: "{{ $env }}"
+        # Protect Prometheus memory during Mimir outages.
+        queueConfig:
+          capacity: 10000
+          maxShards: 50
+          maxSamplesPerSend: 2000
+        writeRelabelConfigs: []
+{{- end }}
+    securityContext:
+      runAsNonRoot: true
+      runAsUser: 1000
+      fsGroup: 2000
+
+  ingress:
+    enabled: false      # expose via Grafana; enable + TLS if direct access needed
+{{- if $isProd }}
+  # HA: keep quorum during voluntary disruptions.
+  podDisruptionBudget:
+    enabled: true
+    minAvailable: 1
+{{- end }}
+
+# ── Custom rules (recording/alerting) ───────────────────────
+# Drop-in PrometheusRule groups managed alongside the stack. Example:
+# additionalPrometheusRulesMap:
+#   app-slo-rules:
+#     groups:
+#       - name: app-slo
+#         rules:
+#           - alert: HighErrorRate
+#             expr: sum(rate(http_requests_total{code=~"5.."}[5m])) by (service)
+#                   / sum(rate(http_requests_total[5m])) by (service) > 0.05
+#             for: 10m
+#             labels: { severity: critical }
+#             annotations: { summary: "5xx error rate >5% on {{`{{ $labels.service }}`}}" }

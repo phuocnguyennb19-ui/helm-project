@@ -1,0 +1,96 @@
+# ============================================================
+# Kyverno supply-chain policies — apply after Kyverno is Ready:
+#   kubectl apply -f infra/releases/kyverno/policies-supplychain.yaml
+#
+# Scope: APP namespaces (dev/staging/prod) only — không áp lên namespace
+# infra (ảnh upstream từ nhiều registry: quay.io, registry.k8s.io,
+# ghcr.io, public.ecr.aws... sẽ bị chặn nếu allowlist).
+# ============================================================
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: require-trusted-registry
+  annotations:
+    policies.kyverno.io/title: Only pull app images from trusted registries
+spec:
+  background: true
+  rules:
+    - name: trusted-registry
+      match:
+        any:
+          - resources:
+              kinds: [Pod]
+              namespaces: ["dev", "staging", "prod"]
+      validate:
+        failureAction: Enforce
+        message: "App image phải từ registry tin cậy (harbor / gitlab)."
+        pattern:
+          spec:
+            containers:
+              - image: "harbor.*.viettq.com/* | registry.gitlab.com/myorg/*"
+---
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: require-image-digest
+  annotations:
+    policies.kyverno.io/title: Pin app images by digest
+spec:
+  background: true
+  rules:
+    - name: require-digest
+      match:
+        any:
+          - resources:
+              kinds: [Pod]
+              namespaces: ["prod"]
+      validate:
+        # Audit trước (CI thường dùng tag SHA); bật Enforce khi pipeline
+        # đã publish digest.
+        failureAction: Audit
+        message: "Prod nên pin image theo digest (@sha256:...) thay vì tag."
+        pattern:
+          spec:
+            containers:
+              - image: "*@sha256:*"
+---
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: verify-image-signatures
+  annotations:
+    policies.kyverno.io/title: Verify cosign signatures on app images
+spec:
+  # Nếu service verify lỗi thì KHÔNG chặn cluster (đang giai đoạn Audit).
+  webhookConfiguration:
+    failurePolicy: Ignore
+  background: false
+  rules:
+    - name: verify-signed
+      match:
+        any:
+          - resources:
+              kinds: [Pod]
+              namespaces: ["dev", "staging", "prod"]
+      verifyImages:
+        - imageReferences:
+            - "harbor.*.viettq.com/*"
+            - "registry.gitlab.com/myorg/*"
+          failureAction: Audit          # Audit trước → Enforce khi ảnh đã ký
+          mutateDigest: true            # ghim digest sau khi verify
+          verifyDigest: true
+          required: true
+          attestors:
+            - entries:
+                # Keyless (Sigstore/Fulcio) — CI ký bằng OIDC của GitLab.
+                - keyless:
+                    subject: "https://gitlab.com/myorg/*"
+                    issuer: "https://gitlab.com"
+                    rekor:
+                      url: https://rekor.sigstore.dev
+                # Hoặc dùng public key cố định:
+                # - keys:
+                #     publicKeys: |-
+                #       -----BEGIN PUBLIC KEY-----
+                #       ...
+                #       -----END PUBLIC KEY-----

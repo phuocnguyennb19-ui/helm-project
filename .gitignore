@@ -1,0 +1,52 @@
+# ============================================================
+# PROD-SECURITY: chặn tuyệt đối các file nhạy cảm lọt vào git.
+# LƯU Ý: env.secret.yaml / secret.*.yaml ĐƯỢC commit vì đã SOPS-encrypt.
+# Chỉ chặn bản GIẢI MÃ và credential runtime.
+# ============================================================
+
+# --- Secret đã giải mã (không bao giờ commit) ---
+*.dec
+*.dec.yaml
+*.dec.yml
+*.decrypted
+*.plain.yaml
+*-decrypted.yaml
+
+# --- Kube / cloud credentials ---
+kubeconfig
+*.kubeconfig
+kubeconfig*.yaml
+.kube/
+*.pem
+*.key
+!**/templates/**            # không đụng chart templates
+credentials
+.aws/
+.azure/
+gcp-*.json
+*-sa.json
+
+# --- SOPS / age private keys ---
+keys.txt
+*.agekey
+age-key*.txt
+.sops/**/keys*
+
+# --- .env plaintext (nếu chưa mã hoá) ---
+.env.local
+.env.*.local
+*.env.plain
+
+# --- Helm / Helmfile artifacts ---
+*.tgz
+dist/
+charts/**/charts/
+**/Chart.lock
+.helmfile/
+helmfile-*.yaml.build
+
+# --- OS / editor ---
+.DS_Store
+Thumbs.db
+*.swp
+*~

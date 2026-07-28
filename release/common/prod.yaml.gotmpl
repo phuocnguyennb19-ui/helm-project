@@ -1,0 +1,177 @@
+# ============================================================
+# Common settings for PROD environment
+# Applied to all applications in production
+# ============================================================
+
+global:
+  imageRegistry: harbor.prod.viettq.com
+
+# ── Ingress ──────────────────────────────────────────────────
+ingress:
+  enabled: true
+  className: nginx-prod
+  annotations:
+    # Security headers set globally at the ingress controller (addHeaders) —
+    # per-Ingress configuration-snippet is DISABLED for prod-security.
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/proxy-body-size: "8m"
+    # Auto-issue TLS via cert-manager (set tls hosts per service to activate).
+    cert-manager.io/cluster-issuer: "letsencrypt-prod"
+  # TLS is required. Two options:
+  #
+  # Option A — cert-manager with Let's Encrypt (recommended):
+  #   Install cert-manager and a ClusterIssuer, then add:
+  #     annotations:
+  #       cert-manager.io/cluster-issuer: "letsencrypt-prod"
+  #     tls:
+  #       - secretName: <service>-tls
+  #         hosts: [<service>.example.com]
+  #
+  # Option B — wildcard cert pre-provisioned in each namespace:
+  #   tls:
+  #     - secretName: wildcard-prod-tls
+  #       hosts: ["*.example.com"]
+  #
+  # Without a tls: block, nginx redirects HTTP → HTTPS but there is no
+  # certificate bound to the ingress — every request returns an SSL error.
+  tls: []
+
+# ── Network Policy ────────────────────────────────────────────
+networkPolicy:
+  enabled: true
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    enabled: true
+    from:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: ingress-nginx
+    ports:
+      - protocol: TCP
+        port: 8080
+  egress:
+    enabled: true
+    customRules:
+      # DNS
+      - to:
+          - namespaceSelector:
+              matchLabels:
+                kubernetes.io/metadata.name: kube-system
+        ports:
+          - protocol: UDP
+            port: 53
+          - protocol: TCP
+            port: 53
+      # Kubernetes API
+      - to:
+          - ipBlock:
+              cidr: 10.96.0.1/32
+        ports:
+          - protocol: TCP
+            port: 443
+      # Database — uncomment and update namespace to match your DB namespace
+      # - to:
+      #     - namespaceSelector:
+      #         matchLabels:
+      #           kubernetes.io/metadata.name: database
+      #   ports:
+      #     - protocol: TCP
+      #       port: 5432
+      # Redis
+      # - to:
+      #     - namespaceSelector:
+      #         matchLabels:
+      #           kubernetes.io/metadata.name: cache
+      #   ports:
+      #     - protocol: TCP
+      #       port: 6379
+      # Kafka
+      # - to:
+      #     - namespaceSelector:
+      #         matchLabels:
+      #           kubernetes.io/metadata.name: messaging
+      #   ports:
+      #     - protocol: TCP
+      #       port: 9092
+      # External HTTPS — only enable if service calls external APIs
+      # - to:
+      #     - ipBlock:
+      #         cidr: 0.0.0.0/0
+      #         except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16]
+      #   ports:
+      #     - protocol: TCP
+      #       port: 443
+
+# ── Scaling ───────────────────────────────────────────────────
+replicaCount: 3
+
+autoscaling:
+  enabled: true
+  minReplicas: 3
+  maxReplicas: 10
+  targetCPUUtilizationPercentage: 75
+  targetMemoryUtilizationPercentage: 80
+
+# ── Resources ─────────────────────────────────────────────────
+resources:
+  requests:
+    cpu: 200m
+    memory: 512Mi
+  limits:
+    cpu: 1000m
+    memory: 1Gi
+
+# ── Availability ──────────────────────────────────────────────
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+
+topologySpreadConstraints:
+  - maxSkew: 1
+    topologyKey: kubernetes.io/hostname
+    whenUnsatisfiable: DoNotSchedule
+  - maxSkew: 1
+    topologyKey: topology.kubernetes.io/zone
+    whenUnsatisfiable: ScheduleAnyway
+
+# ── Security ──────────────────────────────────────────────────
+serviceAccount:
+  automountServiceAccountToken: false
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  fsGroup: 10001
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  runAsNonRoot: true
+  runAsUser: 10001
+  capabilities:
+    drop:
+      - ALL
+
+# ── Volumes ───────────────────────────────────────────────────
+extraVolumes:
+  - name: tmp
+    emptyDir:
+      medium: Memory
+      sizeLimit: 128Mi
+
+extraVolumeMounts:
+  - name: tmp
+    mountPath: /tmp
+
+# ── Graceful Shutdown ─────────────────────────────────────────
+terminationGracePeriodSeconds: 60
+
+lifecycle:
+  preStop:
+    exec:
+      command: ["/bin/sh", "-c", "sleep 5"]
