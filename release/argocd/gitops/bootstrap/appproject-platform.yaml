@@ -13,10 +13,9 @@ metadata:
 spec:
   description: App-tier services (chart charts/application) managed by Argo CD
 
-  # Chỉ cho phép các nguồn này (git values + OCI chart registry).
+  # Chỉ cho phép nguồn này (chart + values đều nằm trong repo git).
   sourceRepos:
-    - https://gitlab.com/myorg/helm-project-v2.git          # <GIT_REPO>
-    - registry.gitlab.com/myorg/helm-project-v2/charts       # <OCI chart registry>
+    - https://github.com/phuocnguyennb19-ui/helm-project.git
 
   # Chỉ được deploy vào các namespace app-tier trên in-cluster.
   destinations:

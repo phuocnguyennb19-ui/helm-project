@@ -37,9 +37,9 @@ git push ──► Argo CD
               │     ├─ AppProject "platform"  (giới hạn repo/ns/resource)
               │     └─ ApplicationSet         (git directory generator: apps/*)
               │            └─ sinh Application: be-payment, be-user, …
-              └─ mỗi Application = MULTI-SOURCE:
-                   (1) OCI chart charts/application  (versioned)
-                   (2) apps/<app>/values.yaml        (git, ref: values)
+              └─ mỗi Application = MULTI-SOURCE (cùng 1 repo git):
+                   (1) chart charts/application       (path)
+                   (2) apps/<app>/values.yaml         (ref: values)
 ```
 
 - **Values plain** (không gotmpl) → Argo render native, không cần CMP.
@@ -49,14 +49,13 @@ git push ──► Argo CD
 ## Bootstrap (chạy 1 lần)
 
 ```bash
-# 0. Sửa placeholder trong các file: <GIT_REPO>, <OCI registry>, image repo, host.
+# 0. Sửa placeholder CÒN LẠI trong apps/*/values.yaml: image repo, host.
+#    (repoURL git đã điền: github.com/phuocnguyennb19-ui/helm-project @ master-v1)
 
-# 1. Đăng ký repo cho Argo CD (repo private cần cred):
-argocd repo add https://gitlab.com/myorg/helm-project-v2.git \
+# 1. (CHỈ khi repo private) đăng ký repo cho Argo CD:
+argocd repo add https://github.com/phuocnguyennb19-ui/helm-project.git \
   --username <user> --password <token>
-# OCI Helm registry (nếu private):
-argocd repo add registry.gitlab.com/myorg/helm-project-v2/charts \
-  --type helm --enable-oci --username <user> --password <token>
+#    Repo public → bỏ qua. Chart charts/application đọc THẲNG từ repo (không OCI).
 
 # 2. Apply ROOT (self-managing từ đây):
 kubectl apply -f release/argocd/gitops/root-app.yaml

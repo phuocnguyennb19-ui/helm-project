@@ -19,8 +19,8 @@ spec:
 
   generators:
     - git:
-        repoURL: https://gitlab.com/myorg/helm-project-v2.git   # <GIT_REPO>
-        revision: main
+        repoURL: https://github.com/phuocnguyennb19-ui/helm-project.git
+        revision: master-v1
         directories:
           - path: release/argocd/gitops/apps/*
 
@@ -33,17 +33,17 @@ spec:
     spec:
       project: platform
       sources:
-        # (1) chart OCI — bump version có kiểm soát ở đây
-        - repoURL: registry.gitlab.com/myorg/helm-project-v2/charts   # <OCI registry>
-          chart: application
-          targetRevision: 1.0.0
+        # (1) chart charts/application đọc thẳng từ git (không cần OCI registry)
+        - repoURL: https://github.com/phuocnguyennb19-ui/helm-project.git
+          targetRevision: master-v1
+          path: charts/application
           helm:
             releaseName: '{{.path.basename}}'
             valueFiles:
               - '$values/{{.path.path}}/values.yaml'
-        # (2) values plain trong git — ref "values" để source (1) tham chiếu
-        - repoURL: https://gitlab.com/myorg/helm-project-v2.git       # <GIT_REPO>
-          targetRevision: main
+        # (2) cùng repo, ref "values" để source (1) tham chiếu $values
+        - repoURL: https://github.com/phuocnguyennb19-ui/helm-project.git
+          targetRevision: master-v1
           ref: values
       destination:
         server: https://kubernetes.default.svc

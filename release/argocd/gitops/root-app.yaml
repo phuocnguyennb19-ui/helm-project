@@ -5,7 +5,7 @@
 # Nó sync thư mục bootstrap/ (AppProject + ApplicationSet). ApplicationSet lại
 # sinh 1 Application cho mỗi app-tier service trong apps/*.
 #
-# ⚠ Thay <GIT_REPO> bằng URL repo git thật (nơi chứa thư mục này).
+# Repo: github.com/phuocnguyennb19-ui/helm-project @ master-v1 (đã điền sẵn).
 # ============================================================
 apiVersion: argoproj.io/v1alpha1
 kind: Application
@@ -17,8 +17,8 @@ metadata:
 spec:
   project: default                      # dùng project mặc định để tránh chicken-egg
   source:
-    repoURL: https://gitlab.com/myorg/helm-project-v2.git   # <GIT_REPO>
-    targetRevision: main
+    repoURL: https://github.com/phuocnguyennb19-ui/helm-project.git
+    targetRevision: master-v1
     path: release/argocd/gitops/bootstrap
     directory:
       recurse: true
