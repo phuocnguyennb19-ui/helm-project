@@ -1,103 +1,107 @@
-# GitOps với Argo CD — App-of-Apps (app-tier)
+# GitOps with Argo CD — App-of-Apps (app-tier)
 
-Mô hình **tối ưu** cho repo này: **ranh giới rõ ràng giữa 2 công cụ**, không để
-cả hai cùng quản một release (tránh tranh chấp ownership với Helm release secret).
+The **optimal** model for this repo: a **clear boundary between the two tools**,
+never letting both manage the same release (avoids ownership conflicts with the
+Helm release secret).
 
-| Tầng | Công cụ | Lý do |
+| Tier | Tool | Why |
 |---|---|---|
-| **Hạ tầng** (`release/*`: observability, security, data stores, ingress…) | **helmfile** | Cài 1 lần / hiếm đổi, cross-namespace `needs`, dùng gotmpl + SOPS mà Argo CD core không render được. |
-| **App-tier** (`charts/application`: be-payment, be-user…) | **Argo CD** | Deploy thường xuyên, cần rollback/auto-sync/drift-detection — đúng thế mạnh CD của Argo. |
+| **Infrastructure** (domains: observability, security, data stores, ingress…) | **helmfile** | Installed once / rarely changed, cross-namespace `needs`, uses gotmpl + SOPS which Argo CD core cannot render. |
+| **App-tier** (`charts/application`: be-payment, be-user…) | **Argo CD** | Deployed frequently, needs rollback/auto-sync/drift-detection — Argo's CD sweet spot. |
 
-> Vì sao KHÔNG để Argo CD quản luôn hạ tầng: values của hạ tầng là
-> `*.yaml.gotmpl` + SOPS — Argo CD chỉ hiểu Helm/Kustomize/YAML thuần, **không
-> chạy `helmfile` hay `.gotmpl`**. Muốn Argo quản cả hạ tầng thì cần **helmfile
-> CMP** (xem cuối file) — nhiều rủi ro/việc hơn, không khuyến nghị cho bước đầu.
+> Why NOT let Argo CD manage infra too: infra values are `*.yaml.gotmpl` + SOPS —
+> Argo CD only understands plain Helm/Kustomize/YAML, it does **not run
+> `helmfile` or `.gotmpl`**. To make Argo manage infra you need a **helmfile CMP**
+> (see the end of this file) — more risk/effort, not recommended as a first step.
 
-## Cấu trúc
+## Layout
 
 ```
-release/argocd/gitops/
-├── root-app.yaml                       # App-of-Apps ROOT — apply 1 lần
-├── bootstrap/                          # root-app sync thư mục này
-│   ├── appproject-platform.yaml        # AppProject "platform" (hàng rào an toàn)
-│   └── applicationset-apps.yaml        # sinh 1 Application / thư mục apps/*
-└── apps/                               # mỗi app = 1 thư mục values plain
+delivery/argocd/gitops/
+├── root-app.yaml                       # App-of-Apps ROOT — apply once
+├── bootstrap/                          # root-app syncs this dir
+│   ├── appproject-platform.yaml        # AppProject "platform" (guardrail)
+│   └── applicationset-apps.yaml        # generates one Application per apps/* dir
+└── apps/                               # each app = one plain-values dir
     ├── be-payment/values.yaml
     └── be-user/values.yaml
 ```
 
-**Thêm app mới** = tạo `apps/<tên>/values.yaml` rồi commit. ApplicationSet tự
-sinh Application tương ứng. Không phải sửa bootstrap.
+**Add a new app** = create `apps/<name>/values.yaml` and commit. The
+ApplicationSet generates the matching Application automatically. No need to edit
+bootstrap.
 
-## Cách hoạt động
+## How it works
 
 ```
 git push ──► Argo CD
-              │  root-app (App-of-Apps) sync bootstrap/
-              │     ├─ AppProject "platform"  (giới hạn repo/ns/resource)
+              │  root-app (App-of-Apps) syncs bootstrap/
+              │     ├─ AppProject "platform"  (limits repo/ns/resources)
               │     └─ ApplicationSet         (git directory generator: apps/*)
-              │            └─ sinh Application: be-payment, be-user, …
-              └─ mỗi Application = MULTI-SOURCE (cùng 1 repo git):
-                   (1) chart charts/application       (path)
-                   (2) apps/<app>/values.yaml         (ref: values)
+              │            └─ generates Applications: be-payment, be-user, …
+              └─ each Application = MULTI-SOURCE (same git repo):
+                   (1) charts/application chart      (path)
+                   (2) apps/<app>/values.yaml        (ref: values)
 ```
 
-- **Values plain** (không gotmpl) → Argo render native, không cần CMP.
-- **Secret app KHÔNG nằm trong values** — dùng ESO / SealedSecrets tạo Secret
-  trong ns đích, app nạp qua `extraEnvFrom` (xem `be-payment/values.yaml`).
+- **Plain values** (no gotmpl) → Argo renders natively, no CMP needed.
+- **App secrets are NOT in the values** — use ESO / SealedSecrets to create the
+  Secret in the target ns, the app loads it via `extraEnvFrom` (see `be-payment/values.yaml`).
 
-## Bootstrap (chạy 1 lần)
+## Bootstrap (run once)
 
 ```bash
-# 0. Sửa placeholder CÒN LẠI trong apps/*/values.yaml: image repo, host.
-#    (repoURL git đã điền: github.com/phuocnguyennb19-ui/helm-project @ master-v1)
+# 0. Fill the REMAINING placeholders in apps/*/values.yaml: image repo, host.
+#    (the git repoURL is already set: github.com/phuocnguyennb19-ui/helm-project @ master-v1)
 
-# 1. (CHỈ khi repo private) đăng ký repo cho Argo CD:
+# 1. (ONLY for a private repo) register the repo with Argo CD:
 argocd repo add https://github.com/phuocnguyennb19-ui/helm-project.git \
   --username <user> --password <token>
-#    Repo public → bỏ qua. Chart charts/application đọc THẲNG từ repo (không OCI).
+#    Public repo → skip. The charts/application chart is read STRAIGHT from the repo (no OCI).
 
-# 2. Apply ROOT (self-managing từ đây):
-kubectl apply -f release/argocd/gitops/root-app.yaml
+# 2. Apply the ROOT (self-managing from here):
+kubectl apply -f delivery/argocd/gitops/root-app.yaml
 
-# 3. Kiểm tra:
+# 3. Verify:
 argocd app list
 argocd app get platform-bootstrap
-argocd cluster get https://kubernetes.default.svc     # → status Successful (đã có app)
+argocd cluster get https://kubernetes.default.svc     # → status Successful (has an app now)
 ```
 
-## ⚠ Bàn giao ownership: gỡ app-tier khỏi helmfile
+## ⚠ Ownership handover: remove the app-tier from helmfile
 
-Khi Argo CD đã quản app-tier, **phải bỏ chúng khỏi helmfile** để hai bên không
-đè nhau. Trong [../../helmfile.yaml.gotmpl](../../helmfile.yaml.gotmpl) khối
-`$apps` (be-payment, be-user, be-notification…): xoá hoặc để `installed: false`.
-Hạ tầng (`release/*` còn lại) vẫn do helmfile quản như cũ.
+Once Argo CD manages the app-tier, you **must remove them from helmfile** so the
+two don't overwrite each other. In [../../../apps/helmfile.yaml.gotmpl](../../../apps/helmfile.yaml.gotmpl)
+the `$apps` block (be-payment, be-user, be-notification…): delete it or set
+`installed: false`. The infrastructure domains stay managed by helmfile as before.
 
-> Nếu một release đã cài bằng helmfile trước đó, lần sync đầu Argo sẽ **adopt**
-> (gắn label `app.kubernetes.io/instance`) chứ không tạo lại — miễn manifest
-> khớp. Có thể còn Helm release Secret cũ (vô hại) → dọn sau bằng
-> `helm uninstall --no-hooks` hoặc xoá secret `sh.helm.release.*` thủ công.
+> If a release was previously installed by helmfile, Argo will **adopt** it on
+> the first sync (adds the `app.kubernetes.io/instance` label) rather than
+> recreate it — as long as the manifests match. A stale Helm release Secret may
+> remain (harmless) → clean up later with `helm uninstall --no-hooks` or delete
+> the `sh.helm.release.*` secret manually.
 
 ## Multi-environment
 
-Bản này nhắm **in-cluster / ns `dev`**. Lên nhiều env, chọn 1 trong 2:
+This setup targets **in-cluster / ns `dev`**. For multiple envs, pick one of:
 
-1. **Nhiều cluster** (khuyến nghị prod): thêm cluster staging/prod vào Argo
-   (`argocd cluster add`), đổi generator sang **matrix** (git dirs × cluster
-   list), set `destination.server`/`namespace` theo từng cluster.
-2. **1 cluster nhiều ns**: dùng generator **list** cho env, ns = `{{.env}}`,
-   `className: nginx-{{.env}}`, và tách `apps/<env>/<app>/values.yaml`.
+1. **Multiple clusters** (recommended for prod): add the staging/prod clusters to
+   Argo (`argocd cluster add`), switch the generator to a **matrix** (git dirs ×
+   cluster list), set `destination.server`/`namespace` per cluster.
+2. **One cluster, many ns**: use a **list** generator for env, ns = `{{.env}}`,
+   `className: nginx-{{.env}}`, and split into `apps/<env>/<app>/values.yaml`.
 
-## (Tuỳ chọn) Muốn Argo CD quản LUÔN hạ tầng → helmfile CMP
+## (Optional) Making Argo CD manage infra too → helmfile CMP
 
-Cắm **Config Management Plugin** chạy `helmfile template` trong argocd
-repo-server (sidecar), mount age key (SOPS) qua Secret. Khi đó Argo render đúng
-bộ `release/` gotmpl hiện có, **không rewrite**. Đánh đổi:
+Plug a **Config Management Plugin** that runs `helmfile template` inside the
+argocd repo-server (sidecar), mounting the age key (SOPS) via a Secret. Argo then
+renders the existing gotmpl domains **without a rewrite**. Trade-offs:
 
-- Rủi ro bảo mật: age key nằm trong repo-server.
-- Mất `needs` ordering của helmfile → phải dùng **argocd sync-waves**
-  (annotation `argocd.argoproj.io/sync-wave`) thay thế.
-- Phải NGỪNG `helmfile sync` từ CLI cho các release đó (Argo thành nơi apply duy nhất).
+- Security risk: the age key lives in the repo-server.
+- Loses helmfile's `needs` ordering → you must use **argocd sync-waves**
+  (annotation `argocd.argoproj.io/sync-wave`) instead.
+- You must STOP `helmfile sync` from the CLI for those releases (Argo becomes the
+  single applier).
 
-→ Chỉ làm khi thực sự cần Argo là source-of-truth cho cả hạ tầng. Mặc định:
-**helmfile giữ hạ tầng, Argo giữ app.**
+→ Only do this if you truly need Argo to be the source of truth for infra too.
+Default: **helmfile owns infra, Argo owns apps.**

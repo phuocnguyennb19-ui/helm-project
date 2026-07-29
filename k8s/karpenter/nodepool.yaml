@@ -2,8 +2,8 @@
 # Karpenter NodePool + EC2NodeClass — apply AFTER Karpenter is Ready:
 #   kubectl apply -f infra/releases/karpenter/nodepool.yaml
 #
-# Cluster-specific — thay <clusterName>, AMI family, role, và các tag
-# discovery (karpenter.sh/discovery) đã gắn lên subnets/security groups.
+# Cluster-specific — replace <clusterName>, AMI family, role, and the discovery
+# tags (karpenter.sh/discovery) attached to the subnets/security groups.
 # ============================================================
 apiVersion: karpenter.sh/v1
 kind: NodePool
@@ -18,7 +18,7 @@ spec:
           values: ["amd64"]
         - key: karpenter.sh/capacity-type
           operator: In
-          values: ["spot", "on-demand"]   # ưu tiên spot, fallback on-demand
+          values: ["spot", "on-demand"]   # prefer spot, fall back to on-demand
         - key: node.kubernetes.io/instance-type
           operator: In
           values: ["m5.large", "m5.xlarge", "m6i.large", "m6i.xlarge"]
@@ -26,7 +26,7 @@ spec:
         group: karpenter.k8s.aws
         kind: EC2NodeClass
         name: default
-      expireAfter: 720h        # rotate node tối đa 30 ngày (immutable infra)
+      expireAfter: 720h        # rotate nodes after at most 30 days (immutable infra)
   limits:
     cpu: "100"
     memory: 200Gi

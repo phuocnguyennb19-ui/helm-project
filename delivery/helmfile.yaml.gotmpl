@@ -1,10 +1,10 @@
 # ============================================================
 # delivery/ — GitOps (argocd) + backup (velero) + registry (harbor).
-# Deploy sau data + infra (harbor cần postgres/redis/minio + ingress).
-# Cross-domain `needs` đã bỏ; thứ tự do include lo.
+# Deploy after data + infra (harbor needs postgres/redis/minio + ingress).
+# Cross-domain `needs` removed; ordering handled by the include order.
 #
-# argocd GitOps manifests (Application/AppProject) ở delivery/argocd/gitops/
-# — apply qua root-app (App-of-Apps), KHÔNG qua helmfile.
+# argocd GitOps manifests (Application/AppProject) live in delivery/argocd/gitops/
+# — applied via the root-app (App-of-Apps), NOT via helmfile.
 # ============================================================
 bases:
   - ../environments.yaml
@@ -43,7 +43,7 @@ releases:
     createNamespace: true
     chart: harbor/harbor
     version: 1.17.0
-    # cần database/{postgresql,redis,minio} + infra/ingress-nginx — thoả bằng include order
+    # needs database/{postgresql,redis,minio} + infra/ingress-nginx — satisfied by include order
     missingFileHandler: Warn
     labels: { name: harbor, tier: infra, component: registry, env: "{{ $env }}" }
     values:

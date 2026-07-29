@@ -1,0 +1,19 @@
+version: v1.4.2
+dependencies:
+  - name: cluster-autoscaler
+    repository: https://kubernetes.github.io/autoscaler
+    version: 9.46.6
+  - name: keda
+    repository: https://kedacore.github.io/charts
+    version: 2.17.0
+  - name: kube-prometheus-stack
+    repository: https://prometheus-community.github.io/helm-charts
+    version: 87.19.1
+  - name: metrics-server
+    repository: https://kubernetes-sigs.github.io/metrics-server/
+    version: 3.13.1
+  - name: reloader
+    repository: https://stakater.github.io/stakater-charts
+    version: 2.2.14
+digest: sha256:93cab932d97ecf424fe7741a0eb607c6793067aa0956b4d85503f10167aae3f5
+generated: "2026-07-28T16:59:30.803769+07:00"

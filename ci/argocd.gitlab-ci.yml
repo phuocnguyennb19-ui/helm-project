@@ -1,20 +1,20 @@
 # ============================================================
 # ARGO CD workflow — GitOps app-tier (delivery/argocd/gitops/**)
 #
-# Include từ .gitlab-ci.yml gốc:
+# Include from the root .gitlab-ci.yml:
 #   include: { local: 'ci/argocd.gitlab-ci.yml' }
 #
-# Mô hình PULL: git là source-of-truth, Argo CD tự sync. CI KHÔNG push deploy
-# từng app — CI chỉ (1) validate manifest/values, (2) đảm bảo App-of-Apps root
-# tồn tại, (3) tuỳ chọn `argocd app diff` để review PR.
+# PULL model: git is the source of truth, Argo CD syncs itself. CI does NOT push
+# per-app deploys — CI only (1) validates manifests/values, (2) ensures the
+# App-of-Apps root exists, (3) optionally `argocd app diff` for PR review.
 #
-# Trigger: thay đổi trong delivery/argocd/gitops/**.
+# Trigger: changes under delivery/argocd/gitops/**.
 #
 # CI/CD vars (group-level):
-#   DEPLOY_TOOLS_IMAGE       image có kubectl + helm (+ argocd cli nếu dùng diff)
-#   ARGOCD_SERVER            vd argocd.viettq.com  (cho job diff, tuỳ chọn)
-#   ARGOCD_AUTH_TOKEN        token account argocd (cho job diff, tuỳ chọn)
-#   DEV_EKS_CLUSTER / PROD_EKS_CLUSTER ...   (cho job bootstrap)
+#   DEPLOY_TOOLS_IMAGE       image with kubectl + helm (+ argocd cli for diff)
+#   ARGOCD_SERVER            e.g. argocd.viettq.com  (for the diff job, optional)
+#   ARGOCD_AUTH_TOKEN        argocd account token (for the diff job, optional)
+#   DEV_EKS_CLUSTER / PROD_EKS_CLUSTER ...   (for the bootstrap job)
 # ============================================================
 
 .argocd-changes: &argocd-changes
@@ -36,42 +36,42 @@
   EKS_CLUSTER="${EKS_CLUSTER:-$(eval echo \$${DEPLOY_ENV^^}_EKS_CLUSTER)}"
   aws eks update-kubeconfig --name "$EKS_CLUSTER" --region "$AWS_REGION"
 
-# stages khai ở .gitlab-ci.yml gốc: argo-validate · argo-diff · argo-bootstrap
+# stages declared in the root .gitlab-ci.yml: argo-validate · argo-diff · argo-bootstrap
 
-# ── VALIDATE — offline, không cần cluster ───────────────────
-# 1) YAML + schema client-side cho manifest Argo.
-# 2) helm template chart application với TỪNG values app → chắc render được.
+# ── VALIDATE — offline, no cluster needed ───────────────────
+# 1) client-side YAML + schema check for the Argo manifests.
+# 2) helm template the application chart with EACH app values → ensures it renders.
 argocd:validate:
   image: $DEPLOY_TOOLS_IMAGE
   stage: argo-validate
   script:
     - |
-      echo "=== 1. Manifest Argo (client dry-run) ==="
+      echo "=== 1. Argo manifests (client dry-run) ==="
       kubectl apply --dry-run=client -f delivery/argocd/gitops/root-app.yaml
       kubectl apply --dry-run=client -R -f delivery/argocd/gitops/bootstrap/
 
-      echo "=== 2. Render chart application với mỗi values app ==="
+      echo "=== 2. Render the application chart with each app values ==="
       for v in delivery/argocd/gitops/apps/*/values.yaml; do
         app=$(basename "$(dirname "$v")")
         echo "--- $app ---"
         helm template "$app" charts/application -f "$v" > /dev/null
       done
-      echo "[OK] manifest + values app-tier hợp lệ"
+      echo "[OK] app-tier manifests + values are valid"
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
       <<: *argocd-changes
     - if: $CI_COMMIT_BRANCH
       <<: *argocd-changes
 
-# ── DIFF (tuỳ chọn) — Argo sẽ đổi gì nếu merge (review PR) ──
-# Cần ARGOCD_SERVER + ARGOCD_AUTH_TOKEN. Bỏ qua nếu chưa cấu hình.
+# ── DIFF (optional) — what Argo would change on merge (PR review) ──
+# Requires ARGOCD_SERVER + ARGOCD_AUTH_TOKEN. Skipped if not configured.
 argocd:diff:
   image: $DEPLOY_TOOLS_IMAGE
   stage: argo-diff
   script:
     - |
       if [ -z "$ARGOCD_SERVER" ] || [ -z "$ARGOCD_AUTH_TOKEN" ]; then
-        echo "[SKIP] chưa cấu hình ARGOCD_SERVER/ARGOCD_AUTH_TOKEN"; exit 0
+        echo "[SKIP] ARGOCD_SERVER/ARGOCD_AUTH_TOKEN not configured"; exit 0
       fi
       export ARGOCD_SERVER ARGOCD_AUTH_TOKEN
       for app in $(ls -d delivery/argocd/gitops/apps/*/ | xargs -n1 basename); do
@@ -83,12 +83,12 @@ argocd:diff:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
       <<: *argocd-changes
 
-# ── BOOTSTRAP — đảm bảo App-of-Apps root tồn tại (idempotent) ─
-# Chạy trên main. Sau bước này Argo tự pull & sync mọi app từ git.
+# ── BOOTSTRAP — ensure the App-of-Apps root exists (idempotent) ─
+# Runs on main. After this Argo pulls & syncs every app from git on its own.
 argocd:bootstrap:
   image: $DEPLOY_TOOLS_IMAGE
   stage: argo-bootstrap
-  variables: { DEPLOY_ENV: prod }        # cluster quản Argo; đổi theo hạ tầng của bạn
+  variables: { DEPLOY_ENV: prod }        # cluster hosting Argo; adjust to your setup
   before_script:
     - *argocd-aws-auth
     - *argocd-eks-kubeconfig
@@ -99,5 +99,5 @@ argocd:bootstrap:
   environment: { name: prod/argocd }
   rules:
     - if: $CI_COMMIT_BRANCH =~ /^(main|master)$/
-      when: manual                       # apply root có kiểm soát
+      when: manual                       # controlled root apply
       <<: *argocd-changes

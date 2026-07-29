@@ -26,5 +26,5 @@ certController:
 serviceMonitor:
   enabled: true
 
-# NOTE: (Cluster)SecretStore là cấu hình cluster-specific (backend Vault/AWS/GCP
-# + auth). Tạo riêng sau khi operator Ready. Xem infra/README.md.
+# NOTE: a (Cluster)SecretStore is cluster-specific config (Vault/AWS/GCP backend
+# + auth). Create it separately once the operator is Ready. See example-secretstore.yaml.

@@ -6,7 +6,7 @@ replicas: {{ ternary 2 1 $isProd }}
 
 args:
   - --kubelet-preferred-address-types=InternalIP,Hostname,ExternalIP
-  # Bật dòng dưới nếu kubelet dùng self-signed cert (một số cluster kubeadm/on-prem):
+  # Enable the line below if kubelet uses a self-signed cert (some kubeadm/on-prem clusters):
   # - --kubelet-insecure-tls
 
 resources:

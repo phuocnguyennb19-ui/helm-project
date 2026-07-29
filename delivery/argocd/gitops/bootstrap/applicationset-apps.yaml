@@ -1,12 +1,12 @@
 # ============================================================
-# ApplicationSet — sinh 1 Application cho MỖI thư mục trong apps/*.
-# Thêm app mới = tạo apps/<tên>/values.yaml rồi commit. Không phải sửa gì ở đây.
+# ApplicationSet — generates one Application per directory under apps/*.
+# Add a new app = create apps/<name>/values.yaml and commit. Nothing to edit here.
 #
-# Mỗi Application dùng MULTI-SOURCE:
-#   1) OCI Helm chart charts/application (đóng gói sẵn, versioned)
-#   2) values.yaml plain trong git (ref: values) — argocd render native, KHÔNG
-#      cần helmfile/gotmpl/SOPS. (Secret app dùng ESO/SealedSecrets, không nhét
-#      vào values này.)
+# Each Application uses MULTI-SOURCE:
+#   1) charts/application Helm chart (versioned)
+#   2) plain values.yaml in git (ref: values) — argocd renders it natively, NO
+#      helmfile/gotmpl/SOPS needed. (App secrets come from ESO/SealedSecrets, not
+#      embedded in these values.)
 # ============================================================
 apiVersion: argoproj.io/v1alpha1
 kind: ApplicationSet
@@ -33,7 +33,7 @@ spec:
     spec:
       project: platform
       sources:
-        # (1) chart charts/application đọc thẳng từ git (không cần OCI registry)
+        # (1) charts/application read straight from git (no OCI registry needed)
         - repoURL: https://github.com/phuocnguyennb19-ui/helm-project.git
           targetRevision: master-v1
           path: charts/application
@@ -41,13 +41,13 @@ spec:
             releaseName: '{{.path.basename}}'
             valueFiles:
               - '$values/{{.path.path}}/values.yaml'
-        # (2) cùng repo, ref "values" để source (1) tham chiếu $values
+        # (2) same repo, ref "values" so source (1) can reference $values
         - repoURL: https://github.com/phuocnguyennb19-ui/helm-project.git
           targetRevision: master-v1
           ref: values
       destination:
         server: https://kubernetes.default.svc
-        namespace: dev                    # đổi theo env; xem README (multi-env)
+        namespace: dev                    # change per env; see README (multi-env)
       syncPolicy:
         automated:
           prune: true

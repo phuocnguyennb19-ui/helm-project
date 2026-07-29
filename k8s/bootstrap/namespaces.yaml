@@ -46,7 +46,7 @@ kind: Namespace
 metadata:
   name: observability
   labels:
-    # node-exporter dùng hostNetwork/hostPath → privileged; warn=baseline.
+    # node-exporter uses hostNetwork/hostPath → privileged; warn=baseline.
     pod-security.kubernetes.io/enforce: privileged
     pod-security.kubernetes.io/warn: baseline
     pod-security.kubernetes.io/audit: baseline
@@ -56,7 +56,7 @@ kind: Namespace
 metadata:
   name: velero
   labels:
-    # velero node-agent (Kopia) dùng hostPath → privileged; warn=baseline.
+    # velero node-agent (Kopia) uses hostPath → privileged; warn=baseline.
     pod-security.kubernetes.io/enforce: privileged
     pod-security.kubernetes.io/warn: baseline
     pod-security.kubernetes.io/audit: baseline
@@ -66,7 +66,7 @@ kind: Namespace
 metadata:
   name: trivy-system
   labels:
-    # trivy node-collector dùng hostPath → privileged; warn=baseline.
+    # trivy node-collector uses hostPath → privileged; warn=baseline.
     pod-security.kubernetes.io/enforce: privileged
     pod-security.kubernetes.io/warn: baseline
     pod-security.kubernetes.io/audit: baseline
@@ -132,7 +132,7 @@ kind: Namespace
 metadata:
   name: argocd
   labels:
-    # Argo CD (redis/dex dùng fsGroup) → baseline, không restricted.
+    # Argo CD (redis/dex use fsGroup) → baseline, not restricted.
     pod-security.kubernetes.io/enforce: baseline
     pod-security.kubernetes.io/warn: restricted
     pod-security.kubernetes.io/audit: restricted

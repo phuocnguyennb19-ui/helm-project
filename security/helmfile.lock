@@ -1,0 +1,22 @@
+version: v1.4.2
+dependencies:
+  - name: external-secrets
+    repository: https://charts.external-secrets.io
+    version: 2.8.0
+  - name: falco
+    repository: https://falcosecurity.github.io/charts
+    version: 6.0.0
+  - name: kyverno
+    repository: https://kyverno.github.io/kyverno/
+    version: 3.8.2
+  - name: sealed-secrets
+    repository: https://bitnami.github.io/sealed-secrets
+    version: 2.17.0
+  - name: trivy-operator
+    repository: https://aquasecurity.github.io/helm-charts/
+    version: 0.34.0
+  - name: vault
+    repository: https://helm.releases.hashicorp.com
+    version: 0.30.0
+digest: sha256:ab6271f5601760bd4385c42d744164344be3be5ab23d6ce7538ec4baff5acb08
+generated: "2026-07-28T17:00:42.877018+07:00"

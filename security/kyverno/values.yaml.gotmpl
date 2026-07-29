@@ -6,7 +6,7 @@
 crds:
   install: true
 
-# Admission controller cần >=3 replicas cho HA ở prod (nằm trên đường request).
+# The admission controller needs >=3 replicas for HA in prod (it's on the request path).
 admissionController:
   replicas: {{ ternary 3 1 $isProd }}
   resources:
@@ -30,4 +30,4 @@ cleanupController:
   serviceMonitor:
     enabled: true
 
-# Sample policies: releases/kyverno/policies.yaml (apply sau khi Kyverno Ready).
+# Sample policies: security/kyverno/policies.yaml (apply after Kyverno is Ready).

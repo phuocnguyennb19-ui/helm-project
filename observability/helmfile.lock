@@ -1,0 +1,28 @@
+version: v1.4.2
+dependencies:
+  - name: alloy
+    repository: https://grafana.github.io/helm-charts
+    version: 1.11.0
+  - name: grafana
+    repository: https://grafana.github.io/helm-charts
+    version: 8.15.0
+  - name: loki
+    repository: https://grafana.github.io/helm-charts
+    version: 7.1.0
+  - name: mimir-distributed
+    repository: https://grafana.github.io/helm-charts
+    version: 5.7.0
+  - name: opensearch
+    repository: https://opensearch-project.github.io/helm-charts
+    version: 3.7.0
+  - name: opensearch-dashboards
+    repository: https://opensearch-project.github.io/helm-charts
+    version: 3.7.0
+  - name: opentelemetry-collector
+    repository: https://open-telemetry.github.io/opentelemetry-helm-charts
+    version: 0.165.0
+  - name: tempo
+    repository: https://grafana.github.io/helm-charts
+    version: 1.24.4
+digest: sha256:e8034e091647e7b400c093a3b90dc9f1c9a9a1e474b088f3044836b04506b691
+generated: "2026-07-28T17:00:06.976446+07:00"

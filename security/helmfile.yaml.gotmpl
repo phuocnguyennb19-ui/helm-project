@@ -1,7 +1,7 @@
 # ============================================================
 # security/ — secrets (vault/ESO/sealed) + policy (kyverno) + scan (trivy) +
-# runtime threat (falco). Deploy sau observability (falco → loki). Cross-domain
-# `needs` (→ kps, → loki) đã bỏ; thứ tự do include lo.
+# runtime threat (falco). Deploy after observability (falco → loki). Cross-domain
+# `needs` (→ kps, → loki) removed; ordering handled by the include order.
 # ============================================================
 bases:
   - ../environments.yaml
@@ -67,7 +67,7 @@ releases:
     createNamespace: true
     chart: falcosecurity/falco
     version: 6.0.0
-    # falco → loki (observability) thoả bằng thứ tự include
+    # falco → loki (observability) satisfied by include order
     missingFileHandler: Warn
     labels: { name: falco, tier: infra, component: security, env: "{{ $env }}" }
     values:

@@ -24,7 +24,7 @@ configuration:
   backupStorageLocation:
     - name: default
       provider: aws
-      bucket: velero-backups-{{ $env }}        # ← tạo bucket trước
+      bucket: velero-backups-{{ $env }}        # ← create the bucket first
       config:
         region: ap-southeast-1
   volumeSnapshotLocation:
@@ -33,10 +33,10 @@ configuration:
       config:
         region: ap-southeast-1
 
-# File-level PV backup (Kopia) — cần cho PVC không hỗ trợ CSI snapshot.
+# File-level PV backup (Kopia) — needed for PVCs without CSI snapshot support.
 deployNodeAgent: true
 
-# Backup định kỳ hằng ngày.
+# Scheduled daily backup.
 schedules:
   daily-full:
     disabled: false

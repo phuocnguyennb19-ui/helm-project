@@ -40,7 +40,7 @@ config:
   opensearch_dashboards.yml: |
     server.name: opensearch-dashboards
     server.host: "0.0.0.0"
-    # dev: bỏ verify (demo cert) · staging/prod: verify đầy đủ (yêu cầu CA thật).
+    # dev: skip verify (demo cert) · staging/prod: full verify (requires a real CA).
     opensearch.ssl.verificationMode: {{ eq $env "dev" | ternary "none" "full" }}
     opensearch.requestHeadersWhitelist: [authorization, securitytenant]
 

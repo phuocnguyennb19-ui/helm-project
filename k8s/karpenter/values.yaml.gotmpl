@@ -1,15 +1,15 @@
 # Karpenter — AWS EKS node autoscaling (controller)
-# REQUIRES (cluster-specific, set trước khi deploy):
+# REQUIRES (cluster-specific, set before deploy):
 #   - EKS cluster name + IRSA role ARN
 #   - SQS interruption queue
 #   - subnet/SG discovery tags: karpenter.sh/discovery=<clusterName>
-# NodePool + EC2NodeClass: releases/karpenter/nodepool.yaml (apply sau).
+# NodePool + EC2NodeClass: k8s/karpenter/nodepool.yaml (apply after).
 {{- $env := .Environment.Name }}
 {{- $isProd := eq $env "prod" }}
 
 settings:
-  clusterName: my-eks-{{ $env }}                 # ← đặt tên cluster thật
-  interruptionQueue: karpenter-{{ $env }}         # ← tên SQS queue
+  clusterName: my-eks-{{ $env }}                 # ← set the real cluster name
+  interruptionQueue: karpenter-{{ $env }}         # ← SQS queue name
 
 serviceAccount:
   annotations:

@@ -1,11 +1,11 @@
 # SOPS configuration
 # Docs: https://github.com/getsops/sops
 #
-# Key priority (từ trên xuống):
+# Key priority (top to bottom):
 #   1. age  — local dev, CI/CD
 #   2. AWS KMS — production (recommended for prod; add ARN below)
 #
-# Tạo age key:
+# Generate an age key:
 #   age-keygen -o ~/.config/sops/age/keys.txt
 #   export SOPS_AGE_KEY_FILE=~/.config/sops/age/keys.txt
 #

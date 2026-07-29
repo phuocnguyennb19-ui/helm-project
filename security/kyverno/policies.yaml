@@ -1,12 +1,12 @@
 # ============================================================
 # Kyverno baseline ClusterPolicies — apply AFTER Kyverno is Ready:
-#   kubectl apply -f infra/releases/kyverno/policies.yaml
+#   kubectl apply -f security/kyverno/policies.yaml
 #
-# Kyverno 1.13+ API: dùng `validate.failureAction` PER-RULE
-# (spec.validationFailureAction đã bị bỏ). Enforce = CHẶN vi phạm.
+# Kyverno 1.13+ API: use `validate.failureAction` PER-RULE
+# (spec.validationFailureAction is removed). Enforce = BLOCK violations.
 #
-# PROD-SECURITY: các policy hardening để Enforce. Policy PSS restricted
-# để Audit trước (dễ vỡ workload cũ) → chuyển Enforce khi report sạch.
+# PROD-SECURITY: hardening policies set to Enforce. The PSS-restricted policy is
+# Audit first (can break old workloads) → switch to Enforce once reports are clean.
 # ============================================================
 apiVersion: kyverno.io/v1
 kind: ClusterPolicy
@@ -24,7 +24,7 @@ spec:
               kinds: [Pod]
       validate:
         failureAction: Enforce
-        message: "Image phải có tag cụ thể, không dùng :latest."
+        message: "Image must use a specific tag, not :latest."
         pattern:
           spec:
             containers:
@@ -46,7 +46,7 @@ spec:
               kinds: [Pod]
       validate:
         failureAction: Enforce
-        message: "Container phải khai báo resources.requests và resources.limits."
+        message: "Container must declare resources.requests and resources.limits."
         pattern:
           spec:
             containers:
@@ -73,7 +73,7 @@ spec:
               kinds: [Pod]
       validate:
         failureAction: Enforce
-        message: "Không cho phép privileged / allowPrivilegeEscalation."
+        message: "privileged / allowPrivilegeEscalation is not allowed."
         pattern:
           spec:
             =(securityContext):
@@ -99,7 +99,7 @@ spec:
               kinds: [Pod]
       validate:
         failureAction: Enforce
-        message: "Container phải set securityContext.readOnlyRootFilesystem=true."
+        message: "Container must set securityContext.readOnlyRootFilesystem=true."
         pattern:
           spec:
             containers:
@@ -120,7 +120,7 @@ spec:
         any:
           - resources:
               kinds: [Pod]
-      # Audit trước (PSS restricted khá chặt). Đổi sang Enforce khi report sạch.
+      # Audit first (PSS restricted is quite strict). Switch to Enforce when reports are clean.
       validate:
         failureAction: Audit
         podSecurity:

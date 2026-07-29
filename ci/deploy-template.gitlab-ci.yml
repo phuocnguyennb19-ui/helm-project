@@ -66,8 +66,8 @@ variables:
 # STAGE 1 — SCAN
 # ============================================================
 
-# Secret scanning — dùng CI image (đã bundle gitleaks)
-# Hoặc có thể dùng standalone image nếu không muốn pull CI image ở stage này.
+# Secret scanning — uses the CI image (bundles gitleaks)
+# Or use a standalone image if you don't want to pull the CI image at this stage.
 scan:secrets:
   stage: scan
   image: $CI_IMAGE
@@ -77,7 +77,7 @@ scan:secrets:
   rules:
     - if: $CI_COMMIT_BRANCH
 
-# Dockerfile linting — dùng CI image (đã bundle hadolint)
+# Dockerfile linting — uses the CI image (bundles hadolint)
 scan:lint:
   stage: scan
   image: $CI_IMAGE
@@ -89,7 +89,7 @@ scan:lint:
       exists:
         - Dockerfile
 
-# Go lint — dùng CI image (đã bundle golangci-lint)
+# Go lint — uses the CI image (bundles golangci-lint)
 scan:golint:
   stage: scan
   image: $CI_IMAGE
@@ -114,8 +114,8 @@ scan:golint:
 
 build:image:
   stage: build
-  # Runner dùng Docker socket mount (không phải DinD) → không cần privileged.
-  # DEPLOY_TOOLS_IMAGE chứa docker-cli + aws-cli, được pull từ runner host.
+  # The runner uses a Docker socket mount (not DinD) → no privileged needed.
+  # DEPLOY_TOOLS_IMAGE has docker-cli + aws-cli, pulled from the runner host.
   image: $DEPLOY_TOOLS_IMAGE
   variables:
     DOCKER_HOST: "unix:///var/run/docker.sock"
@@ -157,10 +157,10 @@ build:image:
 # STAGE 3 — TEST
 # ============================================================
 
-# Override this job trong service's .gitlab-ci.yml để chạy test thực.
-# CI_IMAGE đã có golang + tools — không cần pull image riêng.
+# Override this job in your service's .gitlab-ci.yml to run real tests.
+# CI_IMAGE already has golang + tools — no separate image pull needed.
 #
-# Ví dụ override:
+# Example override:
 #   test:unit:
 #     script:
 #       - go test ./... -race -coverprofile=coverage.out
@@ -168,7 +168,7 @@ build:image:
 test:unit:
   stage: test
   image: $CI_IMAGE
-  needs: []   # parallel với build:image — không cần image artifact
+  needs: []   # parallel with build:image — no image artifact needed
   cache:
     key: gomod-$CI_COMMIT_REF_SLUG
     paths:

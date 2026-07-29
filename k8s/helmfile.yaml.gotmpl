@@ -1,9 +1,9 @@
 # ============================================================
-# k8s/ — nền cluster: monitoring engine (kps + CRDs), metrics API, scaling.
-# Deploy ĐẦU TIÊN: kube-prometheus-stack cấp CRD ServiceMonitor/PrometheusRule
-# mà mọi domain khác dùng.  (needs ở đây là INTRA-domain.)
+# k8s/ — cluster base: monitoring engine (kps + CRDs), metrics API, scaling.
+# Deploy FIRST: kube-prometheus-stack provides the ServiceMonitor/PrometheusRule
+# CRDs every other domain depends on.  (`needs` here is INTRA-domain.)
 #
-# Namespaces do k8s/bootstrap/namespaces.yaml tạo trước (PSA) — apply tay:
+# Namespaces are created by k8s/bootstrap/namespaces.yaml first (PSA) — apply manually:
 #   kubectl apply -f k8s/bootstrap/namespaces.yaml
 # ============================================================
 bases:
@@ -51,7 +51,7 @@ releases:
     values:
       - karpenter/values.yaml.gotmpl
 
-  # MUTUALLY EXCLUSIVE với karpenter — bật bằng ENABLE_CLUSTER_AUTOSCALER=true.
+  # MUTUALLY EXCLUSIVE with karpenter — enable with ENABLE_CLUSTER_AUTOSCALER=true.
   - name: cluster-autoscaler
     namespace: kube-system
     chart: autoscaler/cluster-autoscaler

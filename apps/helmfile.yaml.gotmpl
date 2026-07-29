@@ -1,13 +1,13 @@
 # ============================================================
-# apps/ — app-tier (chart charts/application). Deploy CUỐI (cần infra/ingress +
-# k8s/metrics-server). Cross-domain `needs` đã bỏ; thứ tự do include lo.
+# apps/ — app-tier (charts/application chart). Deploy LAST (needs infra/ingress +
+# k8s/metrics-server). Cross-domain `needs` removed; ordering by include order.
 #
-# GitOps: nếu để Argo CD quản app-tier (delivery/argocd/gitops), có thể set
-# các release ở đây `installed: false` để tránh helmfile + Argo cùng quản.
+# GitOps: if Argo CD owns the app-tier (delivery/argocd/gitops), set these
+# releases to `installed: false` to avoid helmfile + Argo both managing them.
 #
-# Mỗi app khai trong $apps:
-#   hasEnv    = có env.yaml (ConfigMap) + per-env override <svc>/<env>.yaml
-#   hasSecret = có secret.yaml.gotmpl map .Values.secrets.<name>.* (SOPS)
+# Each app declared in $apps:
+#   hasEnv    = has env.yaml (ConfigMap) + per-env override <svc>/<env>.yaml
+#   hasSecret = has secret.yaml.gotmpl mapping .Values.secrets.<name>.* (SOPS)
 # ============================================================
 bases:
   - ../environments.yaml
@@ -20,7 +20,7 @@ environments:
 ---
 {{- $env := .Environment.Name }}
 
-{{/* App chart: local (CHART_PATH) khi dev, OCI khi CI/prod */}}
+{{/* App chart: local (CHART_PATH) for dev, OCI for CI/prod */}}
 {{- $localChart := env "CHART_PATH" }}
 {{- $appChart   := $localChart | default "oci://registry.gitlab.com/myorg/helm-project-v2/charts/application" }}
 {{- $appVersion := env "CHART_VERSION" | default "1.0.0" }}
@@ -41,7 +41,7 @@ releases:
     {{- if not $localChart }}
     version: {{ $appVersion }}
     {{- end }}
-    # cần infra/ingress-nginx (+ k8s/metrics-server cho backend) — thoả bằng include order
+    # needs infra/ingress-nginx (+ k8s/metrics-server for backend) — satisfied by include order
     missingFileHandler: Warn
     labels: { name: {{ $app.name }}, tier: {{ $app.tier }}, env: "{{ $env }}" }
     values:

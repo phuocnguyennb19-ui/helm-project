@@ -1,6 +1,6 @@
 {{- if .Values.serviceMonitor.enabled }}
-{{- /* Prometheus scrape (platform: kube-prometheus-stack). Cần 1 extraPorts
-       tên metrics để Service expose (xem service.yaml). */ -}}
+{{- /* Prometheus scrape (platform: kube-prometheus-stack). Requires one
+       extraPorts named "metrics" so the Service exposes it (see service.yaml). */ -}}
 apiVersion: monitoring.coreos.com/v1
 kind: ServiceMonitor
 metadata:

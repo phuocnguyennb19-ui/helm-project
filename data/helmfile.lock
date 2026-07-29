@@ -1,0 +1,19 @@
+version: v1.4.2
+dependencies:
+  - name: clickhouse
+    repository: https://charts.bitnami.com/bitnami
+    version: 9.4.4
+  - name: kafka
+    repository: https://charts.bitnami.com/bitnami
+    version: 32.2.10
+  - name: minio
+    repository: https://charts.min.io/
+    version: 5.4.0
+  - name: postgresql
+    repository: https://charts.bitnami.com/bitnami
+    version: 16.7.4
+  - name: redis
+    repository: https://charts.bitnami.com/bitnami
+    version: 20.11.3
+digest: sha256:7d742d79d1f16899b0788541c14b7032fab48159a47ce9af62216fd5ddaa88ee
+generated: "2026-07-28T16:59:52.543026+07:00"

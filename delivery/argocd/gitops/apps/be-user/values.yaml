@@ -1,8 +1,8 @@
-# be-user — plain values cho chart charts/application (argocd render native)
+# be-user — plain values for the charts/application chart (argocd renders natively)
 replicaCount: 2
 
 image:
-  repository: registry.gitlab.com/myorg/be-user          # <đổi repo image thật>
+  repository: registry.gitlab.com/myorg/be-user          # <set your real image repo>
   tag: "1.0.0"
   pullPolicy: IfNotPresent
 

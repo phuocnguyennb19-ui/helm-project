@@ -1,8 +1,8 @@
 # ============================================================
-# ROOT helmfile — chỉ INCLUDE các domain (helmfiles:). Không có releases.
+# ROOT helmfile — only INCLUDES the domains (helmfiles:). No releases here.
 #
-# Cấu trúc tách theo domain (thay cho release/ ôm tất cả):
-#   k8s/          nền cluster + monitoring engine (kps CRDs) + scaling
+# Domain-split layout (replaces the old catch-all release/):
+#   k8s/          cluster base + monitoring engine (kps CRDs) + scaling
 #   data/         stateful stores (minio, postgres, redis, kafka, clickhouse)
 #   observability/ grafana, loki, tempo, mimir, alloy, otel, opensearch
 #   infra/        cert-manager, ingress-nginx, kong, gateway-api, external-dns
@@ -10,16 +10,16 @@
 #   delivery/     argocd, velero, harbor
 #   apps/         app-tier (charts/application) + argocd gitops
 #
-# ⚠ helmfiles: = các STATE RIÊNG → `needs` KHÔNG chạy xuyên domain.
-#   Thứ tự deploy = THỨ TỰ include dưới đây (đã xếp theo phụ thuộc):
+# ⚠ helmfiles: = SEPARATE states → `needs` does NOT work across domains.
+#   Deploy order = the INCLUDE order below (arranged by dependency):
 #     k8s(kps CRD) → data(minio) → observability(mimir→minio) → infra → security
 #     → delivery(harbor→data,infra) → apps(→infra,k8s).
-#   `needs` chỉ còn dùng TRONG mỗi domain.
+#   `needs` is only used WITHIN each domain.
 #
 # Deploy:
-#   kubectl apply -f k8s/bootstrap/namespaces.yaml     # PSA namespaces TRƯỚC
-#   helmfile -e dev deps && helmfile -e dev sync        # cả cụm
-#   helmfile -e dev -f infra/helmfile.yaml.gotmpl sync  # riêng 1 domain
+#   kubectl apply -f k8s/bootstrap/namespaces.yaml     # PSA namespaces FIRST
+#   helmfile -e dev deps && helmfile -e dev sync         # whole platform
+#   helmfile -e dev -f infra/helmfile.yaml.gotmpl sync   # a single domain
 # ============================================================
 
 bases:

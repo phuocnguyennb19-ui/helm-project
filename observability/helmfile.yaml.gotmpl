@@ -1,6 +1,6 @@
 # ============================================================
 # observability/ — dashboards + logs + traces + long-term metrics.
-# Deploy sau k8s (kps CRD) + data (mimir cần minio). `needs` chỉ còn INTRA
+# Deploy after k8s (kps CRD) + data (mimir needs minio). `needs` is INTRA-domain only
 # (grafana→loki/tempo/opensearch, otel→tempo/loki, alloy→loki, dashboards→opensearch).
 # ============================================================
 bases:
@@ -38,7 +38,7 @@ releases:
     namespace: observability
     chart: grafana/mimir-distributed
     version: 5.7.0
-    # cần database/minio — thoả bằng thứ tự include (data trước observability)
+    # needs database/minio — satisfied by include order (data before observability)
     missingFileHandler: Warn
     labels: { name: mimir, tier: infra, component: metrics, env: "{{ $env }}" }
     values:

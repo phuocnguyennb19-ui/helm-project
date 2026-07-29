@@ -18,11 +18,13 @@ configs:
     admin.enabled: "true"
     application.instanceLabelKey: argocd.argoproj.io/instance
 
-# 🛑 Tắt Job secret-init tự động để tránh dính lỗi ImagePullBackOff / quay.io timeout trên Minikube & Dev
+# secret-init Job creates the argocd-redis Secret (auth). Enable when registry egress is OK.
+# Only disable when the network blocks quay.io → then create the argocd-redis secret manually:
+#   kubectl -n infra create secret generic argocd-redis --from-literal=auth=$(openssl rand -base64 24)
 redisSecretInit:
-  enabled: false
+  enabled: true
 
-# Application controller — giữ 1 replica trừ khi bật sharding.
+# Application controller — keep 1 replica unless sharding is enabled.
 controller:
   replicas: 1
   resources:

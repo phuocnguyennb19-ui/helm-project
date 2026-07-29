@@ -1,14 +1,14 @@
 # ============================================================
-# HELMFILE workflow — deploy HẠ TẦNG (release/*, selector tier=infra)
+# HELMFILE workflow — deploy INFRASTRUCTURE (domains, selector tier=infra)
 #
-# Include từ .gitlab-ci.yml gốc:
+# Include from the root .gitlab-ci.yml:
 #   include: { local: 'ci/helmfile.gitlab-ci.yml' }
 #
-# Ranh giới: workflow này CHỈ quản hạ tầng (observability, security, data
-# stores, ingress...). App-tier do Argo CD quản (ci/argocd.gitlab-ci.yml).
-# → selector `tier=infra` để không đụng release app-tier.
+# Boundary: this workflow ONLY manages infrastructure (observability, security,
+# data stores, ingress...). The app-tier is managed by Argo CD (ci/argocd.gitlab-ci.yml).
+# → selector `tier=infra` so it never touches app-tier releases.
 #
-# Trigger: thay đổi trong release/** (trừ release/argocd/gitops/** = của Argo).
+# Trigger: changes under the domain dirs (excluding delivery/argocd/gitops/** = Argo's).
 #
 # Branch → Env:  dev/develop/feature/* → dev · staging/release/* → staging
 #                main/master → prod (manual)
@@ -17,7 +17,7 @@
 #   DEV_EKS_CLUSTER, STAGING_EKS_CLUSTER, PROD_EKS_CLUSTER
 # ============================================================
 
-# ─── anchors (định nghĩa TRƯỚC khi dùng; scope theo file) ───
+# ─── anchors (defined BEFORE use; file-scoped) ───
 .hf-aws-auth: &hf-aws-auth |
   export AWS_ACCOUNT_ID="${AWS_ACCOUNT_ID:-$(aws sts get-caller-identity --query Account --output text)}"
   ROLE_ARN="arn:aws:iam::${AWS_ACCOUNT_ID}:role/gitlab-deploy-${DEPLOY_ENV}"
@@ -38,7 +38,7 @@
   chmod 600 ~/.config/sops/age/keys.txt
   export SOPS_AGE_KEY_FILE=~/.config/sops/age/keys.txt
 
-# stages khai ở .gitlab-ci.yml gốc: hf-lint · hf-diff · hf-deploy
+# stages declared in the root .gitlab-ci.yml: hf-lint · hf-diff · hf-deploy
 
 .helmfile:
   image: $DEPLOY_TOOLS_IMAGE
@@ -51,7 +51,7 @@
     - cd "$HELMFILE_DIR"
     - helmfile -e "$DEPLOY_ENV" deps
 
-# ── LINT — render mọi release (không cần cluster) ───────────
+# ── LINT — render every release (no cluster needed) ─────────
 .helmfile-lint-changes: &helmfile-lint-changes
   changes:
     - helmfile.yaml.gotmpl
@@ -64,12 +64,12 @@
     - "data/**/*"
     - "delivery/**/*"
     - "apps/**/*"
-    - "!delivery/argocd/gitops/**/*"     # gitops = workflow argocd riêng
+    - "!delivery/argocd/gitops/**/*"     # gitops = argocd's own workflow
 
 helmfile:lint:
   extends: .helmfile
   stage: hf-lint
-  # lint chỉ cần render → bỏ before_script cần cluster
+  # lint only renders → drop the cluster-dependent before_script
   before_script:
     - *hf-sops-setup
   script:
@@ -78,14 +78,14 @@ helmfile:lint:
         echo "=== helmfile template -e $ENV (tier=infra) ==="
         helmfile -e "$ENV" -l tier=infra template > /dev/null
       done
-      echo "[OK] tất cả release hạ tầng render sạch cho dev/staging/prod"
+      echo "[OK] all infrastructure releases render cleanly for dev/staging/prod"
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
       <<: *helmfile-lint-changes
     - if: $CI_COMMIT_BRANCH
       <<: *helmfile-lint-changes
 
-# ── DIFF — drift so với cluster (review trước khi sync) ─────
+# ── DIFF — drift vs the cluster (review before sync) ────────
 .helmfile-diff:
   extends: .helmfile
   stage: hf-diff
@@ -114,14 +114,14 @@ helmfile:diff:prod:
     - if: $CI_COMMIT_BRANCH =~ /^(main|master)$/
       <<: *helmfile-lint-changes
 
-# ── SYNC — apply hạ tầng ────────────────────────────────────
+# ── SYNC — apply infrastructure ─────────────────────────────
 .helmfile-sync:
   extends: .helmfile
   stage: hf-deploy
   script:
     - echo "[INFO] helmfile sync tier=infra → $DEPLOY_ENV"
     - helmfile -e "$DEPLOY_ENV" -l tier=infra sync
-    - echo "[OK] hạ tầng $DEPLOY_ENV đã đồng bộ"
+    - echo "[OK] infrastructure $DEPLOY_ENV synced"
 
 helmfile:sync:dev:
   extends: .helmfile-sync
@@ -145,5 +145,5 @@ helmfile:sync:prod:
   variables: { DEPLOY_ENV: prod }
   rules:
     - if: $CI_COMMIT_BRANCH =~ /^(main|master)$/
-      when: manual                       # prod luôn cần duyệt tay
+      when: manual                       # prod always requires manual approval
       <<: *helmfile-lint-changes

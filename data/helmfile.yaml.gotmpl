@@ -1,7 +1,7 @@
 # ============================================================
-# data/ — stateful stores. Deploy sau k8s (cần CRD ServiceMonitor) và TRƯỚC
-# observability (mimir cần minio) + delivery (harbor cần postgres/redis/minio).
-# Cross-domain `needs` (→ kps) đã bỏ; thứ tự do include ở root lo.
+# data/ — stateful stores. Deploy after k8s (needs the ServiceMonitor CRD) and
+# BEFORE observability (mimir needs minio) + delivery (harbor needs pg/redis/minio).
+# Cross-domain `needs` (→ kps) removed; ordering handled by the root include order.
 # ============================================================
 bases:
   - ../environments.yaml

@@ -1,6 +1,7 @@
 {{- if .Values.httpRoute.enabled }}
-{{- /* Gateway API HTTPRoute (platform: kong + gateway-api). Thay cho Ingress
-       khi dùng Gateway API. Ns của app phải có label cho phép attach vào Gateway. */ -}}
+{{- /* Gateway API HTTPRoute (platform: kong + gateway-api). Replaces Ingress
+       when using Gateway API. The app namespace must carry the label the Gateway
+       allows for attachment. */ -}}
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:

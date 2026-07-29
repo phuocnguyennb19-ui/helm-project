@@ -2,7 +2,7 @@
 {{- $env := .Environment.Name }}
 {{- $isProd := eq $env "prod" }}
 
-# Quét toàn bộ namespace ("" = all).
+# Scan all namespaces ("" = all).
 targetNamespaces: ""
 
 operator:
@@ -11,12 +11,12 @@ operator:
   configAuditScannerEnabled: true
   rbacAssessmentScannerEnabled: true
   exposedSecretScannerEnabled: true
-  # Prod: quét lại thường xuyên hơn.
+  # Prod: rescan more frequently.
   scannerReportHistoryLimit: {{ $isProd | ternary 10 3 }}
   metricsFindingsEnabled: true
 
 trivy:
-  # Bỏ qua CVE chưa có bản vá để giảm nhiễu.
+  # Skip CVEs without a fix to reduce noise.
   ignoreUnfixed: true
   resources:
     requests: { cpu: 100m, memory: 256Mi }

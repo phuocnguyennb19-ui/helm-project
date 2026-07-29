@@ -1,7 +1,7 @@
 # ============================================================
-# infra/ — mạng / ingress / cert / DNS / gateway.
-# gateway-api KHÔNG phải helm release (CRD + Gateway apply riêng — xem
-# infra/gateway-api/README.md). Cross-domain `needs` (→ kps) đã bỏ.
+# infra/ — networking / ingress / cert / DNS / gateway.
+# gateway-api is NOT a helm release (CRDs + Gateway applied separately — see
+# infra/gateway-api/README.md). Cross-domain `needs` (→ kps) removed.
 # ============================================================
 bases:
   - ../environments.yaml

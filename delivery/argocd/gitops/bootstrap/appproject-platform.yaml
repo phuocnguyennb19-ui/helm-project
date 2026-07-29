@@ -1,7 +1,7 @@
 # ============================================================
-# AppProject "platform" — hàng rào an toàn cho các Application app-tier.
-# Giới hạn: chỉ được kéo từ repo của mình, chỉ deploy vào cluster/ns cho phép,
-# chỉ tạo các loại resource cần thiết. (Least-privilege cho CD.)
+# AppProject "platform" — a guardrail for the app-tier Applications.
+# Restricts: pull only from our own repo, deploy only to allowed clusters/ns,
+# create only the required resource kinds. (Least-privilege for CD.)
 # ============================================================
 apiVersion: argoproj.io/v1alpha1
 kind: AppProject
@@ -11,13 +11,13 @@ metadata:
   finalizers:
     - resources-finalizer.argocd.argoproj.io
 spec:
-  description: App-tier services (chart charts/application) managed by Argo CD
+  description: App-tier services (charts/application chart) managed by Argo CD
 
-  # Chỉ cho phép nguồn này (chart + values đều nằm trong repo git).
+  # Allow this source only (chart + values both live in the git repo).
   sourceRepos:
     - https://github.com/phuocnguyennb19-ui/helm-project.git
 
-  # Chỉ được deploy vào các namespace app-tier trên in-cluster.
+  # Deploy only into the app-tier namespaces on the in-cluster.
   destinations:
     - server: https://kubernetes.default.svc
       namespace: dev
@@ -26,10 +26,10 @@ spec:
     - server: https://kubernetes.default.svc
       namespace: prod
 
-  # App-tier KHÔNG được tạo cluster-scoped resource (chặn leo thang).
+  # App-tier may NOT create cluster-scoped resources (blocks escalation).
   clusterResourceWhitelist: []
 
-  # Chỉ các loại namespaced resource mà chart charts/application sinh ra.
+  # Only the namespaced resource kinds the charts/application chart produces.
   namespaceResourceWhitelist:
     - { group: "", kind: Service }
     - { group: "", kind: ConfigMap }
@@ -44,6 +44,6 @@ spec:
     - { group: networking.k8s.io, kind: NetworkPolicy }
     - { group: monitoring.coreos.com, kind: ServiceMonitor }
 
-  # Cửa sổ đồng bộ / role có thể thêm sau nếu cần RBAC chi tiết.
+  # Sync windows / roles can be added later if finer RBAC is needed.
   orphanedResources:
     warn: true

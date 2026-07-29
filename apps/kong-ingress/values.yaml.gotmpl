@@ -1,6 +1,6 @@
-# kong-ingress — scaling/HA do common/<env> điều khiển.
-# NOTE: đây là service dùng chart generic; production nên chuyển Kong sang
-# chart chính thức trong infra/ (như observability stack). Xem README.
+# kong-ingress — scaling/HA driven by common/<env>.
+# NOTE: this is a service using the generic chart; for production move Kong to
+# its official chart under infra/ (like the observability stack). See README.
 image:
   repository: kong/kong-gateway
   tag: "3.6"

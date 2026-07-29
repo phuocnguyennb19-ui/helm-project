@@ -26,7 +26,7 @@
 #   PROD_EKS_CLUSTER         EKS cluster name for prod
 # ============================================================
 
-# Workflow riêng (include): hạ tầng (helmfile) và GitOps app-tier (argocd).
+# Separate workflows (include): infrastructure (helmfile) and GitOps app-tier (argocd).
 include:
   - local: 'ci/helmfile.gitlab-ci.yml'   # deploy release/* (tier=infra)
   - local: 'ci/argocd.gitlab-ci.yml'     # validate + bootstrap App-of-Apps
@@ -104,10 +104,10 @@ stages:
 
 # ============================================================
 # IMAGES PIPELINE — build utility Docker images
-# Trigger: docker/** changes on main, hoặc web trigger với BUILD_IMAGES=true
+# Trigger: docker/** changes on main, or a web trigger with BUILD_IMAGES=true
 #
-# Dùng Docker socket mount từ runner — không cần DinD/privileged.
-# Runner host phải mount /var/run/docker.sock vào job container.
+# Uses a Docker socket mount from the runner — no DinD/privileged needed.
+# The runner host must mount /var/run/docker.sock into the job container.
 # ============================================================
 
 .docker-build: &docker-build

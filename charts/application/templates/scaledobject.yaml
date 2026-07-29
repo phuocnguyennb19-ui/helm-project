@@ -1,6 +1,6 @@
 {{- if .Values.keda.enabled }}
-{{- /* KEDA event-driven autoscaling (platform: keda). MUTUALLY EXCLUSIVE với
-       autoscaling.enabled (HPA) — KEDA tự quản HPA. */ -}}
+{{- /* KEDA event-driven autoscaling (platform: keda). MUTUALLY EXCLUSIVE with
+       autoscaling.enabled (HPA) — KEDA manages the HPA itself. */ -}}
 apiVersion: keda.sh/v1alpha1
 kind: ScaledObject
 metadata:

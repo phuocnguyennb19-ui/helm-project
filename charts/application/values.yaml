@@ -98,7 +98,7 @@ service:
   type: ClusterIP
   port: 80
   targetPort: 8080
-  # annotations: {}            # vd AWS NLB / internal LB annotations
+  # annotations: {}            # e.g. AWS NLB / internal LB annotations
   # sessionAffinity: ClientIP
   # loadBalancerClass: ""
 
@@ -248,8 +248,8 @@ cronjobs: []
 # ============================================================
 # OPTIONAL — pod-spec knobs (default off)
 # ============================================================
-priorityClassName: ""        # vd system-cluster-critical
-runtimeClassName: ""         # vd gvisor
+priorityClassName: ""        # e.g. system-cluster-critical
+runtimeClassName: ""         # e.g. gvisor
 schedulerName: ""
 hostAliases: []
 # - ip: "10.0.0.10"
@@ -262,11 +262,11 @@ dnsConfig: {}
 
 # ============================================================
 # OPTIONAL — platform integrations (default off)
-# Bật đúng thành phần đã có trong platform: Prometheus, KEDA, ESO, Gateway API.
+# Enable only what exists in the platform: Prometheus, KEDA, ESO, Gateway API.
 # ============================================================
 
 # ── Prometheus scrape (kube-prometheus-stack) ──
-# Cần khai 1 extraPorts tên "metrics" để Service expose (xem service.yaml).
+# Requires an extraPorts named "metrics" so the Service exposes it (see service.yaml).
 serviceMonitor:
   enabled: false
   port: metrics
@@ -275,7 +275,7 @@ serviceMonitor:
   scrapeTimeout: 10s
   # scheme: http
   labels:
-    release: kube-prometheus-stack     # để Prometheus Operator nhặt
+    release: kube-prometheus-stack     # so the Prometheus Operator picks it up
   relabelings: []
   metricRelabelings: []
 
@@ -295,7 +295,7 @@ prometheusRule:
   #       annotations: { summary: "5xx >5%" }
 
 # ── KEDA event-driven autoscaling (keda) ──
-# ⚠ MUTUALLY EXCLUSIVE với autoscaling.enabled (HPA) — KEDA tự quản HPA.
+# ⚠ MUTUALLY EXCLUSIVE with autoscaling.enabled (HPA) — KEDA manages the HPA itself.
 keda:
   enabled: false
   minReplicaCount: 1
@@ -318,16 +318,16 @@ keda:
   #     topic: <topic>
   #     lagThreshold: "50"
 
-# ── External Secrets (external-secrets) — kéo từ Vault/SM → K8s Secret ──
+# ── External Secrets (external-secrets) — pull from Vault/SM → K8s Secret ──
 externalSecret:
   enabled: false
   apiVersion: external-secrets.io/v1beta1
   refreshInterval: 1h
   secretStoreRef:
-    name: ""                   # ClusterSecretStore/SecretStore đã tạo
+    name: ""                   # an existing ClusterSecretStore/SecretStore
     kind: ClusterSecretStore
   target:
-    name: ""                   # default = fullname; app nạp qua extraEnvFrom
+    name: ""                   # default = fullname; app loads it via extraEnvFrom
     creationPolicy: Owner
     # template: { ... }
   data: []
@@ -336,14 +336,14 @@ externalSecret:
   dataFrom: []
   # - extract: { key: prod/app }
 
-# ── Gateway API HTTPRoute (kong + gateway-api) — thay Ingress ──
+# ── Gateway API HTTPRoute (kong + gateway-api) — replaces Ingress ──
 httpRoute:
   enabled: false
   annotations: {}
   parentRefs: []
-  # - name: platform            # Gateway ở ns infra
+  # - name: platform            # Gateway in ns infra
   #   namespace: infra
   #   sectionName: https
   hostnames: []
   # - app.example.com
-  rules: []                     # rỗng = route "/" → service.port
+  rules: []                     # empty = route "/" → service.port
