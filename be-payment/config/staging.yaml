@@ -1,0 +1,10 @@
+# be-payment — STAGING ConfigMap overrides (layered after env.yaml).
+configmap:
+  data:
+    APP_ENV: staging
+    LOG_LEVEL: info
+    LOG_REQUEST: "true"
+    LOG_RESPONSE: "false"
+    SWAGGER_ENABLE: "true"
+    # Staging postgres is standalone with ssl=off (see postgresql $size table).
+    DB_SSLMODE: disable

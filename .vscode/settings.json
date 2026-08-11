@@ -6,8 +6,12 @@
   "files.associations": {
     "*.gotmpl": "helm",
     "*.yaml.gotmpl": "helm",
-    "**/apps/**/*.yaml": "helm",
-    "**/infra/**/*.yaml": "yaml"
+    // Plain YAML (no Go template) — every one of these is applied with kubectl
+    // or read as data, never rendered by helm, so keep real YAML validation on.
+    "*/manifests/**/*.yaml": "yaml",
+    "*/config/*.yaml": "yaml",
+    "environments/*.yaml": "yaml",
+    "gitops/**/*.yaml": "yaml"
   },
   // The redhat YAML extension only validates files whose language id is "yaml";
   // associating templates to "helm" above already excludes them. Keep real YAML
@@ -15,10 +19,9 @@
   "yaml.validate": true,
   "yaml.schemas": {
     "kubernetes": [
-      "infra/releases/**/secret.*.yaml",
-      "infra/releases/cert-manager/clusterissuer.yaml",
-      "infra/releases/kyverno/policies.yaml",
-      "infra/releases/karpenter/nodepool.yaml"
+      "*/manifests/**/*.yaml",
+      "bootstrap/manifests/*.yaml",
+      "gitops/**/*.yaml"
     ]
   },
   "files.exclude": {

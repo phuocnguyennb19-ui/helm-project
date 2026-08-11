@@ -1,0 +1,97 @@
+# ============================================================
+# kong-ingress — DB-less Kong data plane running on the generic chart.
+#
+# ⚠ OVERLAPS WITH kong. helmfile.yaml.gotmpl already deploys the
+#   OFFICIAL kong/kong chart (release `kong`, ns `infra`) with the ingress
+#   controller. This release is a second, hand-rolled Kong on charts/application
+#   with no controller and no Gateway API wiring. Keep only one:
+#     · production-grade → delete this release, use kong
+#     · keep this        → set kong `installed: false`
+#   See README. Left in place because it predates kong.
+#
+# ⚠ IMAGE: kong/kong-gateway is Kong ENTERPRISE and requires a license
+#   (KONG_LICENSE_DATA); without one it refuses to start. The OSS image is
+#   kong/kong. Switched to OSS below — flip back only if you hold a license.
+#
+# Labelled `tier: gateway` (not `tier: infra`) in helmfile.yaml.gotmpl:
+# it is an app-tier release and must not be picked up by the infrastructure
+# pipeline, which now selects on `layer=platform`.
+# ============================================================
+{{- $env := .Environment.Name }}
+{{- $isProd := eq $env "prod" }}
+
+image:
+  repository: kong/kong
+  tag: "3.9"
+  pullPolicy: IfNotPresent
+
+service:
+  type: ClusterIP
+  port: 80
+  targetPort: 8000
+
+extraPorts:
+  - { name: status, containerPort: 8100, protocol: TCP }
+
+ingress:
+  enabled: false
+
+configmap:
+  enabled: true
+  data:
+    KONG_DATABASE: "off"
+    KONG_PROXY_ACCESS_LOG: "/dev/stdout"
+    KONG_ADMIN_ACCESS_LOG: "/dev/stdout"
+    KONG_PROXY_ERROR_LOG: "/dev/stderr"
+    KONG_ADMIN_ERROR_LOG: "/dev/stderr"
+    # /status + /metrics listener used by the probes and the ServiceMonitor.
+    KONG_STATUS_LISTEN: "0.0.0.0:8100"
+    # Admin API bound to loopback only — never expose it on a Service.
+    KONG_ADMIN_LISTEN: "127.0.0.1:8001"
+    # Kong needs a writable prefix; readOnlyRootFilesystem is on, so point it
+    # at the in-memory /tmp volume from common/common.yaml.gotmpl.
+    KONG_PREFIX: /tmp/kong
+
+probes:
+  startup:
+    httpGet: { path: /status, port: status }
+    failureThreshold: 30
+    periodSeconds: 5
+  liveness:
+    httpGet: { path: /status, port: status }
+    initialDelaySeconds: 10
+    periodSeconds: 15
+    timeoutSeconds: 3
+    failureThreshold: 3
+  readiness:
+    httpGet: { path: /status/ready, port: status }
+    initialDelaySeconds: 5
+    periodSeconds: 10
+    timeoutSeconds: 3
+    failureThreshold: 3
+
+# Kong runs as uid 1000 (kong), not the 10001 default from common/common.yaml.gotmpl.
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 1000
+  runAsGroup: 1000
+  fsGroup: 1000
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  runAsNonRoot: true
+  runAsUser: 1000
+  capabilities:
+    drop:
+      - ALL
+
+serviceMonitor:
+  enabled: true
+  port: status
+  path: /metrics
+  interval: 30s
+  labels:
+    release: kube-prometheus-stack

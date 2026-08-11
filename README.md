@@ -20,13 +20,13 @@ One chart deploys **Application + Workers + CronJobs**, with environment variabl
 ### CI/CD
 
 GitLab Runner uses a **pre-built image** (`deploy-tools`) with all tools already installed.  
-No per-job installation. See [docker/Dockerfile](docker/Dockerfile) for the image definition.
+No per-job installation. See [tools/images/Dockerfile](tools/images/Dockerfile) for the image definition.
 
 Build and push the runner image once:
 
 ```bash
-docker build -t $CI_REGISTRY_IMAGE/deploy-tools:latest docker/
-docker push $CI_REGISTRY_IMAGE/deploy-tools:latest
+docker build -t $CI_REGISTRY_IMAGE/deploy-tools:$DEPLOY_TOOLS_VERSION -f tools/images/Dockerfile tools/images/
+docker push $CI_REGISTRY_IMAGE/deploy-tools:$DEPLOY_TOOLS_VERSION
 ```
 
 Register the runner with this image in GitLab Runner config (`config.toml`):
@@ -41,46 +41,81 @@ Register the runner with this image in GitLab Runner config (`config.toml`):
 
 ## Project Structure
 
+The tree is **flat**: one folder per tool and one per application, named after the
+thing it deploys — the same shape as the `bitnami/charts` repo. There is no
+`platform/` or `workloads/` tier directory; a folder's role is read off its
+`layer` label, not its path.
+
 ```
-helm-project-v2/
-├── .gitlab-ci.yml                      # Chart CI (lint/publish) + Deploy CI (triggered)
-├── .sops.yaml · .gitignore             # SOPS config · secret/keys ignore rules
-├── DEPLOY.md · DEPLOY-HUMAN.md         # runbook (human+AI gated) · human walkthrough
+helm-project-v3/
+├── helmfile.yaml.gotmpl         # ROOT — includes every folder. INCLUDE ORDER = DEPLOY ORDER
 │
-├── charts/                            # Local Helm chart SOURCE (published to OCI)
-│   └── application/                    # generic microservice chart
-│       ├── Chart.yaml · values.yaml
-│       └── templates/                  # deployment, worker, cronjob, service, ingress,
-│                                       #   hpa, pdb, networkpolicy, configmap, secret, sa
+│   # ── TOOLS — one folder = one helm release (layer=platform) ──
+├── kube-prometheus-stack/       # deploys FIRST: ships the ServiceMonitor/PrometheusRule CRDs
+├── metrics-server/  karpenter/  cluster-autoscaler/  reloader/  keda/
+├── minio/  postgresql/  redis/  kafka/  clickhouse/
+├── loki/  tempo/  mimir/  opensearch/  opensearch-dashboards/
+├── opentelemetry-collector/  alloy/  grafana/
+├── cert-manager/  ingress-nginx/  kong/  external-dns/
+├── vault/  external-secrets/  sealed-secrets/  kyverno/  trivy-operator/  falco/
+├── argocd/  velero/  harbor/
 │
-├── release/                          # SINGLE deploy home — 1 helmfile maps mỗi service → chart
-│   ├── helmfile.yaml.gotmpl            # 21 releases: chart + version + namespace + needs (ordering)
-│   ├── environments.yaml               # env knobs (namespace/storageClass/ingress/domain)  [base]
-│   ├── repositories.yaml               # chart repos + helm defaults                          [base]
-│   ├── common/                         # baseline values cho APP services (common + dev/staging/prod)
-│   ├── bootstrap/                      # namespaces(PSA) + network-policies (apply riêng, không qua helm)
-│   │
-│   ├── <infra-tool>/values.yaml.gotmpl # 17 tools — mỗi tool 1 folder chỉ chứa VALUES:
-│   │       # kube-prometheus-stack, loki, tempo, opentelemetry-collector, alloy,
-│   │       # opensearch(+dashboards), metrics-server, cert-manager, ingress-nginx,
-│   │       # external-secrets, argocd, velero, reloader, kyverno, trivy-operator, karpenter
-│   │       # (+ secret.*.yaml / clusterissuer / policies / nodepool nơi cần)
-│   │
-│   └── <app-service>/                  # be-payment · be-user · be-notification · kong-ingress
-│           ├── values.yaml.gotmpl      # deploy config (image, probes, workers, cronjobs)
-│           ├── env.yaml                # public env vars → ConfigMap (base = dev)
-│           ├── env.secret.yaml         # secret env vars → Secret (SOPS)
-│           └── staging.yaml · prod.yaml # per-env ConfigMap overrides
+│   # ── APPLICATIONS — one folder = one charts/application release (layer=app) ──
+├── be-payment/  be-user/  be-notification/  kong-ingress/
+├── common/                      #   values layers shared by every app
 │
-├── ci/     └── deploy-template.gitlab-ci.yml   # shared CI template for source repos
-├── docker/ └── Dockerfile ...                  # GitLab Runner deploy-tools image
-├── docs/
+│   # ── KUBECTL-ONLY (no helm release) ──
+├── bootstrap/manifests/         # namespaces + PSA + NetworkPolicies — apply FIRST
+├── gateway-api/manifests/       # Gateway API CRDs + the Gateway object
+│
+├── charts/application/          # in-house Helm chart SOURCE (published to OCI)
+│   ├── Chart.yaml · values.yaml #   generic microservice chart
+│   ├── templates/               #   workload, worker, cronjob, service, ingress, hpa, pdb,
+│   │                            #     networkpolicy, configmap, secret, sa
+│   └── ci/                      #   chart-testing values matrix
+│
+├── environments/                # ── ENV CONFIG — shared by every helmfile state ──
+│   ├── environments.yaml        #   env knobs (namespace/storageClass/ingress/domain)  [base]
+│   ├── repositories.yaml        #   chart repos + helm defaults                        [base]
+│   └── secrets/<env>.yaml       #   SOPS-encrypted values
+│
+├── gitops/                      # Argo CD App-of-Apps — the OTHER possible owner of the app tier
+│   ├── root-app.yaml            #   App-of-Apps entrypoint
+│   ├── bootstrap/               #   AppProject + ApplicationSet
+│   └── apps/<svc>/              #   per-app values + per-env overlays
+│
+├── tools/                       # ── TOOLING ──
+│   ├── images/                  #   Dockerfile (deploy-tools) · Dockerfile.ci · Dockerfile.runner
+│   └── runner/                  #   GitLab Runner: config.toml · docker-compose.yml
+│
+├── .gitlab/ci/                  # pipeline includes: helmfile · argocd · deploy-template
+├── .gitlab-ci.yml               # Chart CI (lint/publish) + Deploy CI (triggered)
+├── .sops.yaml · .gitignore      # SOPS config · secret/keys ignore rules
+├── docs/                        # DEPLOY.md · APPS.md · TROUBLESHOOTING.md
 └── README.md
 ```
 
-> **Layout:** mỗi service (tool hoặc app) = 1 folder `release/<name>/` chỉ chứa **values**.
-> File `release/helmfile.yaml.gotmpl` là **map** duy nhất: service → chart + version + namespace.
-> Deploy tất cả: `cd release && helmfile -e <env> sync`. Chi tiết: [release/README.md](release/README.md).
+**Inside every folder — the same five roles, always named the same way:**
+
+| Path | Role |
+|---|---|
+| `helmfile.yaml.gotmpl` | the release: chart, version, namespace, labels |
+| `values.yaml.gotmpl` | chart values |
+| `values/` | extra values fragments, merged **after** `values.yaml.gotmpl` |
+| `files/` | raw config pulled in verbatim via `readFile` (tools) |
+| `config/` | ConfigMap **data** layered into the chart values (apps) |
+| `manifests/` | raw k8s manifests — `kubectl apply`, **never** rendered by helm |
+| `README.md` | the runbook for that one component |
+
+> Every folder is its own **helmfile state**, so `needs` cannot cross a folder
+> boundary. The include order in the root `helmfile.yaml.gotmpl` **is** the deploy
+> order — reordering that list changes what installs first. `kube-prometheus-stack`
+> must stay at the top: it ships the ServiceMonitor/PrometheusRule CRDs that nearly
+> every other tool's values reference.
+>
+> Everything: `helmfile -e <env> sync`. One tool: `-f <tool>/helmfile.yaml.gotmpl`.
+> Infra only: `-l layer=platform`. Apps only: `-l layer=app`. One concern:
+> `-l component=logs`. Full procedure: **[docs/DEPLOY.md](docs/DEPLOY.md)**.
 
 ---
 
@@ -269,7 +304,7 @@ Update `.sops.yaml` with the team's public key:
 
 ```yaml
 creation_rules:
-  - path_regex: apps/.*/env\.secret\.yaml$
+  - path_regex: .*/env\.secret\.yaml$
     age: age1xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 ```
 
@@ -295,7 +330,7 @@ sops updatekeys release/be-payment/env.secret.yaml
 
 ## Helmfile Commands
 
-All commands run from the `apps/` directory.
+All commands run from the repo root.
 
 ```bash
 cd release/
@@ -466,15 +501,15 @@ push to develop
 
 ### Runner image — no per-job installs
 
-The GitLab Runner uses a pre-built image with all tools installed (`docker/Dockerfile`).  
+The GitLab Runner uses a pre-built image with all tools installed (`tools/images/Dockerfile.runner`).  
 Jobs only set up credentials — no `apk install` or `curl` downloads at runtime.
 
 Build and register once:
 
 ```bash
 # Build and push the runner image
-docker build -t $CI_REGISTRY_IMAGE/deploy-tools:latest docker/
-docker push $CI_REGISTRY_IMAGE/deploy-tools:latest
+docker build -t $CI_REGISTRY_IMAGE/deploy-tools:$DEPLOY_TOOLS_VERSION -f tools/images/Dockerfile tools/images/
+docker push $CI_REGISTRY_IMAGE/deploy-tools:$DEPLOY_TOOLS_VERSION
 ```
 
 `config.toml` on the runner host:
@@ -542,7 +577,7 @@ Three lines. That's it:
 include:
   - project: 'myorg/helm-project-v2'
     ref: main
-    file: 'ci/deploy-template.gitlab-ci.yml'
+    file: '.gitlab/ci/deploy-template.gitlab-ci.yml'
 
 variables:
   HELM_PROJECT_ID: "456"                 # project ID of helm-project-v2
@@ -575,34 +610,45 @@ Store the token as `HELM_TRIGGER_TOKEN` in GitLab group CI/CD variables.
 
 ## Adding a New Service
 
-1. Create the service directory:
+A service is a folder at the repo root, exactly like every other component.
+
+1. Copy the closest existing app as the skeleton — `be-user` is the minimal one:
 
 ```bash
-mkdir -p release/be-order
+cp -r be-user be-order
 ```
 
-2. Create the three required files:
+2. Adjust `be-order/helmfile.yaml.gotmpl`: change `name:` and the `name:` /
+   `tier:` labels to `be-order`. Nothing else in that file is service-specific.
+
+3. Fill in `be-order/values.yaml.gotmpl` — image, ingress host, resources.
+   `image.repository` has **no chart default**, so a missing or mistyped values
+   file fails the render instead of deploying something unintended.
+
+4. Optional layers, each detected on disk — create only the ones you need:
 
 ```bash
-touch release/be-order/values.yaml.gotmpl
-touch release/be-order/env.yaml
-touch release/be-order/env.secret.yaml
+mkdir -p be-order/config
+touch be-order/config/common.yaml   # ConfigMap data, all envs
+touch be-order/config/dev.yaml      # ConfigMap data, dev only
+touch be-order/secrets.yaml.gotmpl  # reads .Values.secrets.be-order.*
 ```
 
-3. Fill in `values.yaml.gotmpl` — use the example above as a reference.
+5. Add the secret values under `secrets.be-order` in each
+   `environments/secrets/<env>.yaml` (they stay SOPS-encrypted in git).
 
-4. Fill in `env.yaml` with non-sensitive env vars.
+6. Register the folder in the root `helmfile.yaml.gotmpl` include list, under
+   the applications block at the end — the list is the deploy order, so apps
+   belong last:
 
-5. Fill in `env.secret.yaml` with real secret values, then encrypt:
-
-```bash
-sops -e -i release/be-order/env.secret.yaml
+```yaml
+  - path: be-order/helmfile.yaml.gotmpl
 ```
 
-6. Helmfile auto-discovers the new service via `readDirEntries` — no changes to `helmfile.yaml.gotmpl` needed:
+7. Deploy:
 
 ```bash
-helmfile -e dev -l name=be-order sync
+CHART_PATH="$(pwd)/charts/application" helmfile -e dev -l name=be-order sync
 ```
 
 ---

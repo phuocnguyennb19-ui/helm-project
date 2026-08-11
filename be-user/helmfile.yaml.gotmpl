@@ -1,0 +1,77 @@
+# ============================================================
+# be-user — user/identity backend service
+# Chart: charts/application (in-house). Self-contained helmfile state:
+#   CHART_PATH=$(pwd)/charts/application helmfile -e dev -f be-user/helmfile.yaml.gotmpl sync
+#
+# ── OWNERSHIP SWITCH ────────────────────────────────────────────────────────
+# The app tier can be driven by EITHER helmfile (this file) OR Argo CD (gitops/).
+# Never both — two controllers on one Deployment causes sync loops.
+#   APP_TIER_OWNER=helmfile  (default) → this release installs
+#   APP_TIER_OWNER=argocd              → installed:false; the ApplicationSet owns it
+#
+# ── VALUES LAYERS (later wins) ──────────────────────────────────────────────
+# Every layer is OPTIONAL and DETECTED on disk (isFile) — nothing is declared,
+# so there is no flag to forget:
+#   ../common/common.yaml.gotmpl   chart values, all envs
+#   ../common/<env>.yaml.gotmpl    chart values, this env
+#   values.yaml.gotmpl             chart values, this service
+#   config/common.yaml             ConfigMap data, all envs
+#   config/<env>.yaml              ConfigMap data, this env
+#   secrets.yaml.gotmpl            SOPS → Secret
+#
+# File names state their ROLE, not their environment: config/prod.yaml is
+# ConfigMap data; ../common/prod.yaml.gotmpl is chart values.
+#
+# ⚠ SAFETY LIVES IN THE CHART. Optional layers are only sound because
+#   charts/application has no default for image.repository — a values file that
+#   fails to load fails the render with "at '/image/repository': minLength".
+#   missingFileHandler: Error is the second line of defence.
+# ============================================================
+bases:
+  - ../environments/environments.yaml
+  - ../environments/repositories.yaml
+environments:
+  dev:     { secrets: [ ../environments/secrets/dev.yaml ] }
+  staging: { secrets: [ ../environments/secrets/staging.yaml ] }
+  prod:    { secrets: [ ../environments/secrets/prod.yaml ] }
+
+---
+{{- $env := .Environment.Name }}
+
+{{/* App chart: local path (CHART_PATH) for dev, OCI for CI/prod. The OCI default
+     MUST match where .gitlab-ci.yml `chart:publish` pushes. */}}
+{{- $chartAccount := env "HELM_CHART_ACCOUNT_ID" | default "339713046864" }}
+{{- $chartRegion  := env "AWS_REGION"            | default "ap-southeast-1" }}
+{{- $defaultChart := printf "oci://%s.dkr.ecr.%s.amazonaws.com/helm/application" $chartAccount $chartRegion }}
+{{- $localChart   := env "CHART_PATH" }}
+{{- $appChart     := $localChart | default (env "CHART_REGISTRY" | default $defaultChart) }}
+{{- $appVersion   := env "CHART_VERSION" | default "2.0.0" }}
+{{- $ownedByHelmfile := eq (env "APP_TIER_OWNER" | default "helmfile") "helmfile" }}
+
+{{- $layers := list
+      "../common/common.yaml.gotmpl"
+      (printf "../common/%s.yaml.gotmpl" $env)
+      "values.yaml.gotmpl"
+      "config/common.yaml"
+      (printf "config/%s.yaml" $env)
+      "secrets.yaml.gotmpl"
+}}
+
+releases:
+  - name: be-user
+    namespace: {{ $env }}
+    createNamespace: true
+    chart: {{ $appChart }}
+    {{- if not $localChart }}
+    version: {{ $appVersion }}
+    {{- end }}
+    installed: {{ $ownedByHelmfile }}
+    # Order: after ingress-nginx + metrics-server — see the root helmfile include list.
+    missingFileHandler: Error
+    labels: { name: be-user, layer: app, tier: backend, env: "{{ $env }}" }
+    values:
+      {{- range $layer := $layers }}
+      {{- if isFile $layer }}
+      - {{ $layer }}
+      {{- end }}
+      {{- end }}

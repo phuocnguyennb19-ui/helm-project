@@ -1,0 +1,42 @@
+# ============================================================
+# be-user — dev overlay. Layered by the ApplicationSet AFTER values.yaml:
+#   valueFiles: [ $values/.../values.yaml, $values/.../values-dev.yaml ]
+#
+# Only what differs per environment lives here. The ApplicationSet renders one
+# Application per env, so this file is what makes staging/prod reachable
+# through GitOps at all — previously every generated Application was pinned to
+# namespace `dev`.
+#
+# Image tag: bump on release. Argo has no CI variable to read, so the tag is
+# committed — that commit IS the deploy trigger.
+# ============================================================
+global:
+  imageRegistry: harbor.dev.viettq.com
+
+image:
+  repository: be-user
+  tag: "1.0.0"
+
+replicaCount: 1
+
+autoscaling:
+  enabled: true
+  minReplicas: 1
+  maxReplicas: 3
+
+ingress:
+  className: nginx-dev
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-staging
+    nginx.ingress.kubernetes.io/ssl-redirect: "false"
+  hosts:
+    - host: user.dev.viettq.com
+      paths:
+        - { path: /, pathType: Prefix }
+  tls:
+    - secretName: be-user-tls
+      hosts: [ "user.dev.viettq.com" ]
+
+podDisruptionBudget:
+  enabled: false
+  minAvailable: 1

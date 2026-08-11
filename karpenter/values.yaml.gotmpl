@@ -1,0 +1,26 @@
+# Karpenter — AWS EKS node autoscaling (controller)
+# REQUIRES (cluster-specific, set before deploy):
+#   - EKS cluster name + IRSA role ARN
+#   - SQS interruption queue
+#   - subnet/SG discovery tags: karpenter.sh/discovery=<clusterName>
+# NodePool + EC2NodeClass: karpenter/manifests/nodepool.yaml (apply after).
+{{- $env := .Environment.Name }}
+{{- $isProd := eq $env "prod" }}
+
+settings:
+  clusterName: my-eks-{{ $env }}                 # ← set the real cluster name
+  interruptionQueue: karpenter-{{ $env }}         # ← SQS queue name
+
+serviceAccount:
+  annotations:
+    eks.amazonaws.com/role-arn: arn:aws:iam::<ACCOUNT_ID>:role/karpenter-{{ $env }}
+
+replicas: {{ ternary 2 1 $isProd }}
+
+controller:
+  resources:
+    requests: { cpu: 500m, memory: 512Mi }
+    limits:   { cpu: "1", memory: 1Gi }
+
+serviceMonitor:
+  enabled: true

@@ -1,0 +1,19 @@
+# be-payment — PROD ConfigMap overrides (layered after env.yaml).
+#
+# ⚠ REDIS TOPOLOGY DIFFERS IN PROD. redis/values.yaml.gotmpl switches to
+#   architecture=replication + Sentinel for prod. The bitnami chart then stops
+#   creating the `redis-master` Service — clients must discover the master
+#   through Sentinel instead. Hence the sentinel vars below replace REDIS_ADDR.
+configmap:
+  data:
+    APP_ENV: production
+    LOG_LEVEL: info
+    LOG_REQUEST: "false"
+    LOG_RESPONSE: "false"
+    SWAGGER_ENABLE: "false"
+    DB_SSLMODE: require
+
+    # Sentinel-based discovery (no redis-master Service in prod).
+    REDIS_ADDR: ""
+    REDIS_SENTINEL_ADDRS: redis.database.svc.cluster.local:26379
+    REDIS_MASTER_SET: mymaster

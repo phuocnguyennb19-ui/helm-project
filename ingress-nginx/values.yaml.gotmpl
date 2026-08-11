@@ -1,0 +1,83 @@
+# ingress-nginx — ingress controller
+# Creates IngressClass "nginx-<env>" to match the app ingress annotations.
+{{- $env := .Environment.Name }}
+{{- $isProd := eq $env "prod" }}
+{{- $replicas := $isProd | ternary 3 (eq $env "staging" | ternary 2 1) }}
+
+controller:
+  ingressClassResource:
+    name: nginx-{{ $env }}
+    enabled: true
+    default: false
+    controllerValue: "k8s.io/ingress-nginx-{{ $env }}"
+  ingressClass: nginx-{{ $env }}
+
+  # PROD-SECURITY: snippet annotations are an RCE/file-read surface (CVE-2021-25742,
+  # CVE-2023-5044...). KEEP OFF. Security headers are set at controller level via
+  # addHeaders below (no snippet needed in the app's Ingress).
+  allowSnippetAnnotations: false
+
+  # Global security headers for EVERY ingress (replaces configuration-snippet).
+  addHeaders:
+    X-Frame-Options: "DENY"
+    X-Content-Type-Options: "nosniff"
+    X-XSS-Protection: "1; mode=block"
+    Referrer-Policy: "strict-origin-when-cross-origin"
+    Content-Security-Policy: "default-src 'self'"
+
+  replicaCount: {{ $replicas }}
+
+  service:
+    type: LoadBalancer
+    annotations:
+      # AWS NLB. Change per cloud provider if not EKS.
+      service.beta.kubernetes.io/aws-load-balancer-type: nlb
+      service.beta.kubernetes.io/aws-load-balancer-scheme: internet-facing
+
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits:   { cpu: 500m, memory: 512Mi }
+
+  metrics:
+    enabled: true
+    serviceMonitor:
+      enabled: true
+
+{{- if ne $env "dev" }}
+  autoscaling:
+    enabled: true
+    minReplicas: {{ $replicas }}
+    maxReplicas: {{ $isProd | ternary 6 4 }}
+    targetCPUUtilizationPercentage: 70
+{{- end }}
+
+{{- if $isProd }}
+  podDisruptionBudget:
+    enabled: true
+    minAvailable: 1
+{{- end }}
+
+  config:
+    # Trust forwarded headers only from the internal LB (avoid IP spoofing). Set CIDR per VPC.
+    use-forwarded-headers: "true"
+    proxy-real-ip-cidr: "10.0.0.0/8,172.16.0.0/12"
+    enable-real-ip: "true"
+    ssl-redirect: "true"
+    # HSTS (force HTTPS for 2 years, incl. subdomains).
+    hsts: "true"
+    hsts-max-age: "63072000"
+    hsts-include-subdomains: "true"
+    # TLS 1.2+ only, hide the version banner, block snippets at config level.
+    ssl-protocols: "TLSv1.2 TLSv1.3"
+    server-tokens: "false"
+    # Maximum annotation risk level the controller will ACCEPT — it is a
+    # ceiling, not a block list. "Critical" (the chart default) accepts
+    # everything, including the annotations behind CVE-2021-25742 /
+    # CVE-2023-5044. "Medium" rejects the high/critical ones while still
+    # allowing the everyday annotations this platform uses (ssl-redirect,
+    # proxy-body-size, backend-protocol, cluster-issuer).
+    # Raise to "High" only if a chart needs an annotation this rejects; the
+    # controller logs the rejected annotation name.
+    annotations-risk-level: "Medium"
+    # Limit body + buffer to prevent abuse.
+    proxy-body-size: "8m"

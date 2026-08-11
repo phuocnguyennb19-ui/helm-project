@@ -1,0 +1,229 @@
+# ============================================================
+# Zero-trust NetworkPolicies for infra "leaf" namespaces.
+# Apply AFTER namespaces + AFTER the stack is up:
+#   kubectl apply -f bootstrap/manifests/network-policies.yaml
+#
+# Model: default-deny INGRESS, allow only:
+#   - traffic within the same namespace
+#   - from observability (Prometheus scraping metrics)
+#   - from infra (ingress-nginx UIs: Grafana, etc.)
+# EGRESS is intentionally left OPEN (phase 1). Restrict egress later
+# once flows are mapped (S3, ACME, Git, cloud APIs...).
+#
+# ⚠️ The `infra` namespace is NOT given a default-deny policy: it hosts
+# admission/conversion webhooks (cert-manager, external-secrets, kyverno,
+# ingress-nginx) whose calls from the API server would be dropped by
+# default-deny, breaking the cluster. It also now co-hosts argocd, which
+# therefore loses the per-namespace isolation it had when it lived alone.
+# Harden `infra` separately with API-server-aware allow rules before
+# treating it as isolated.
+# ============================================================
+
+# ── observability ───────────────────────────────────────────
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: observability
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-baseline-ingress
+  namespace: observability
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {}                     # same namespace
+        - namespaceSelector:                  # Prometheus scrape / cross-tool
+            matchLabels:
+              kubernetes.io/metadata.name: observability
+        - namespaceSelector:                  # Grafana UI via ingress-nginx (in infra)
+            matchLabels:
+              kubernetes.io/metadata.name: infra
+---
+# ── velero ───────────────────────────────────────────────────
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: velero
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-metrics-ingress
+  namespace: velero
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: observability
+---
+# ── trivy-system ─────────────────────────────────────────────
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: trivy-system
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-metrics-ingress
+  namespace: trivy-system
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: observability
+---
+# ── database ─────────────────────────────────────────────────
+# Hosts postgresql, redis, kafka, clickhouse, minio (one helmfile fragment each).
+# default-deny + explicit allows for: intra-namespace replication, Prometheus
+# scraping, the application namespaces, and Harbor.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: database
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-metrics-ingress
+  namespace: database
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {}                     # intra-namespace (replication)
+        - namespaceSelector:                  # Prometheus exporter scrape
+            matchLabels:
+              kubernetes.io/metadata.name: observability
+---
+# App-tier → data stores.
+#
+# This rule was a TODO, which meant the default-deny above dropped EVERY
+# app→DB connection. It is the cluster-side half of the egress rules in
+# common/{staging,prod}.yaml.gotmpl — a NetworkPolicy is enforced at both
+# ends, so both halves must exist.
+#
+# The app namespaces are env-named (dev/staging/prod) and are created by
+# `createNamespace: true`, so they carry no labels beyond the automatic
+# kubernetes.io/metadata.name. Matching on that name is therefore the only
+# selector available; see namespaces.yaml for why pre-creating them with PSA
+# labels is preferable.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-apps-ingress
+  namespace: database
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchExpressions:
+              - key: kubernetes.io/metadata.name
+                operator: In
+                values: [dev, staging, prod]
+      ports:
+        - { protocol: TCP, port: 5432 }       # postgresql
+        - { protocol: TCP, port: 6379 }       # redis
+        - { protocol: TCP, port: 26379 }      # redis sentinel (prod)
+        - { protocol: TCP, port: 9092 }       # kafka
+        - { protocol: TCP, port: 9000 }       # minio S3
+        - { protocol: TCP, port: 8123 }       # clickhouse HTTP
+        - { protocol: TCP, port: 9440 }       # clickhouse native TLS
+---
+# Harbor → postgresql / redis / minio.
+#
+# Harbor runs in its OWN namespace (harbor/helmfile.yaml.gotmpl → ns harbor)
+# and points at postgresql.database.svc / redis.database.svc /
+# minio.database.svc. Without this rule Harbor core, jobservice and registry
+# all fail their startup DB connection.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-harbor-ingress
+  namespace: database
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: harbor
+      ports:
+        - { protocol: TCP, port: 5432 }       # registry DB
+        - { protocol: TCP, port: 6379 }       # cache
+        - { protocol: TCP, port: 26379 }      # redis sentinel (prod)
+        - { protocol: TCP, port: 9000 }       # image layer storage (S3)
+---
+# Observability → minio.
+#
+# Mimir, Loki and Tempo all use MinIO as their object-storage backend
+# (observability/*/values.yaml.gotmpl). The allow-metrics-ingress rule above
+# only covers scraping; these are data-path writes on the S3 port.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-observability-storage
+  namespace: database
+spec:
+  podSelector:
+    matchLabels:
+      app: minio
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: observability
+      ports:
+        - { protocol: TCP, port: 9000 }
+---
+# Velero → minio (backup target, velero/values.yaml.gotmpl backupStorageLocation).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-velero-storage
+  namespace: database
+spec:
+  podSelector:
+    matchLabels:
+      app: minio
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: velero
+      ports:
+        - { protocol: TCP, port: 9000 }

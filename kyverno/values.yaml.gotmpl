@@ -1,0 +1,33 @@
+# Kyverno — policy admission controller
+{{- $env := .Environment.Name }}
+{{- $isProd := eq $env "prod" }}
+
+# Kyverno CRDs (ClusterPolicy, Policy...).
+crds:
+  install: true
+
+# The admission controller needs >=3 replicas for HA in prod (it's on the request path).
+admissionController:
+  replicas: {{ ternary 3 1 $isProd }}
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits:   { cpu: 500m, memory: 512Mi }
+  serviceMonitor:
+    enabled: true
+
+backgroundController:
+  replicas: {{ ternary 2 1 $isProd }}
+  serviceMonitor:
+    enabled: true
+
+reportsController:
+  replicas: {{ ternary 2 1 $isProd }}
+  serviceMonitor:
+    enabled: true
+
+cleanupController:
+  replicas: {{ ternary 2 1 $isProd }}
+  serviceMonitor:
+    enabled: true
+
+# Sample policies: kyverno/manifests/policies.yaml (apply after Kyverno is Ready).

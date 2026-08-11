@@ -132,7 +132,7 @@ Table of contents:
   kubectl -n infra rollout restart deploy/argocd-redis deploy/argocd-server
 
   # Option B (proper GitOps, once egress works): re-enable the init job
-  #   delivery/argocd/values.yaml.gotmpl:  redisSecretInit.enabled: true
+  #   argocd/values.yaml.gotmpl:  redisSecretInit.enabled: true
   helmfile -e <env> -l name=argocd sync     # needs SOPS_AGE_KEY_FILE
   ```
 - **Note:** `fatal error: sync: unlock of unlocked mutex` is only a **consequence**

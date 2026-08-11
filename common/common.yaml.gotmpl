@@ -1,0 +1,96 @@
+# ============================================================
+# Baseline values shared across ALL environments and services.
+# Env-specific files (dev/staging/prod.yaml.gotmpl) override these.
+#
+# Chart: charts/application 2.x. The chart already ships hardened defaults via
+# `securityDefaults`; this file pins the platform-wide floor so a chart-version
+# bump can never silently relax it.
+# ============================================================
+
+global:
+  # Empty here — each environment file MUST set the correct registry.
+  # Leaving this as a prod registry default would cause dev/staging to
+  # silently pull prod images when the env override file is missing.
+  imageRegistry: ""
+
+workload:
+  kind: Deployment
+  revisionHistoryLimit: 5
+  progressDeadlineSeconds: 600
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 25%
+      maxUnavailable: 0
+
+serviceAccount:
+  create: true
+  # Only flip to true for a service that genuinely calls the Kubernetes API.
+  automountServiceAccountToken: false
+
+# Hardened pod security context — services that need relaxed settings
+# must explicitly override per-key in their own values file.
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  fsGroup: 10001
+  fsGroupChangePolicy: OnRootMismatch
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  runAsNonRoot: true
+  runAsUser: 10001
+  privileged: false
+  capabilities:
+    drop:
+      - ALL
+
+# Default NetworkPolicy — ingress from the ingress controller, plus
+# same-namespace service-to-service calls.
+#
+# ⚠ allowSameNamespace must stay true unless the namespace is genuinely a single
+#   isolated service. Once an ingress rule carries a `from` list, ONLY those peers
+#   are allowed — same-namespace traffic is not implicit, so be-payment → be-user
+#   is dropped without it. Production and staging tighten egress on top of this.
+networkPolicy:
+  enabled: true
+  ingress:
+    enabled: true
+    allowSameNamespace: true
+    fromIngressNamespace: "infra"
+
+# Restart pods when an externally-managed Secret/ConfigMap changes (ESO rotation,
+# SealedSecrets). Chart-owned config already rolls out via checksum annotations.
+reloader:
+  enabled: true
+  mode: auto
+
+# Shared tmp volume — required because securityContext.readOnlyRootFilesystem: true
+# prevents writing to the container FS. /tmp must be an in-memory volume.
+# Use name "tmp" consistently across all service files (list replace, not merge).
+extraVolumes:
+  - name: tmp
+    emptyDir:
+      medium: Memory
+      sizeLimit: 128Mi
+
+extraVolumeMounts:
+  - name: tmp
+    mountPath: /tmp
+
+# Baseline alerts every service inherits (crash-looping, not-ready, memory
+# pressure). Per-service SLO rules go in <svc>/values.yaml.gotmpl.
+prometheusRule:
+  enabled: true
+  labels:
+    release: kube-prometheus-stack
+  defaultRules:
+    enabled: true
+
+# Post-deploy smoke check — `helm test <release>` in the deploy pipeline.
+tests:
+  enabled: true

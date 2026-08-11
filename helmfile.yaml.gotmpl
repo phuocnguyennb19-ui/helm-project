@@ -1,38 +1,114 @@
 # ============================================================
-# ROOT helmfile — only INCLUDES the domains (helmfiles:). No releases here.
+# ROOT helmfile — only INCLUDES the per-tool states (helmfiles:). No releases here.
 #
-# Domain-split layout (replaces the old catch-all release/):
-#   k8s/          cluster base + monitoring engine (kps CRDs) + scaling
-#   data/         stateful stores (minio, postgres, redis, kafka, clickhouse)
-#   observability/ grafana, loki, tempo, mimir, alloy, otel, opensearch
-#   infra/        cert-manager, ingress-nginx, kong, gateway-api, external-dns
-#   security/     vault, external-secrets, sealed-secrets, kyverno, trivy, falco
-#   delivery/     argocd, velero, harbor
-#   apps/         app-tier (charts/application) + argocd gitops
+# Repo layout is FLAT: one directory per tool and per application, named after the
+# thing it deploys (bitnami/charts style). There is no platform/ or workloads/ tier
+# directory — a folder's ROLE is read off its `layer` label, not its path.
 #
-# ⚠ helmfiles: = SEPARATE states → `needs` does NOT work across domains.
-#   Deploy order = the INCLUDE order below (arranged by dependency):
-#     k8s(kps CRD) → data(minio) → observability(mimir→minio) → infra → security
-#     → delivery(harbor→data,infra) → apps(→infra,k8s).
-#   `needs` is only used WITHIN each domain.
+#   <tool>/          one helm release      (helmfile.yaml.gotmpl + values.yaml.gotmpl)
+#   <app>/           one charts/application release
+#   bootstrap/       namespaces + PSA + NetworkPolicies — kubectl, NOT helm
+#   gateway-api/     CRDs + Gateway — kubectl, NOT helm
+#   charts/          the in-house `application` chart (all in-house charts live here)
+#   common/          values layers shared by every app
+#   environments/    environments.yaml · repositories.yaml · secrets/<env>.yaml
+#   gitops/          Argo CD App-of-Apps (alternative owner of the app tier)
+#   tools/           CI images · GitLab Runner (build-time, never deployed)
+#   docs/            cross-cutting runbooks
+#
+# Inside a tool folder:
+#   helmfile.yaml.gotmpl   the release (chart, version, namespace, labels)
+#   values.yaml.gotmpl     chart values
+#   values/                extra values fragments, merged after values.yaml.gotmpl
+#   files/                 raw config pulled in verbatim via readFile
+#   manifests/             raw k8s manifests — kubectl apply, NOT rendered by helm
+#   README.md              runbook for that one tool
+#
+# Inside an app folder the same, except `config/` replaces `files/`: those are
+# ConfigMap DATA layered into the chart values, not files mounted verbatim.
+#
+# ⚠ helmfiles: = SEPARATE states → `needs` does NOT work across folders.
+#   DEPLOY ORDER IS THIS LIST, and nothing else. Reordering it changes what
+#   installs first; the reasons are inline below. `needs` is unusable here
+#   because every folder is its own state — that is the price of the flat tree.
 #
 # Deploy:
-#   kubectl apply -f k8s/bootstrap/namespaces.yaml     # PSA namespaces FIRST
-#   helmfile -e dev deps && helmfile -e dev sync         # whole platform
-#   helmfile -e dev -f infra/helmfile.yaml.gotmpl sync   # a single domain
+#   kubectl apply -f bootstrap/manifests/namespaces.yaml   # PSA namespaces FIRST
+#   helmfile -e dev deps && helmfile -e dev sync           # everything, in order
+#   helmfile -e dev -f loki/helmfile.yaml.gotmpl sync      # one tool
+#   helmfile -e dev -l component=logs sync                 # one concern
+#   helmfile -e dev -l layer=platform sync                 # infra only, no apps
+#   helmfile -e dev -l layer=app sync                      # apps only
 # ============================================================
 
 bases:
-  - environments.yaml
-  - repositories.yaml
+  - environments/environments.yaml
+  - environments/repositories.yaml
 
 ---
 
 helmfiles:
-  - path: k8s/helmfile.yaml.gotmpl
-  - path: data/helmfile.yaml.gotmpl
-  - path: observability/helmfile.yaml.gotmpl
-  - path: infra/helmfile.yaml.gotmpl
-  - path: security/helmfile.yaml.gotmpl
-  - path: delivery/helmfile.yaml.gotmpl
-  - path: apps/helmfile.yaml.gotmpl
+  # ── cluster base ──────────────────────────────────────────────────────────
+  # kube-prometheus-stack FIRST: it ships the ServiceMonitor / PrometheusRule
+  # CRDs that nearly every other tool's values reference. Move it down and
+  # everything after it fails to render.
+  - path: kube-prometheus-stack/helmfile.yaml.gotmpl
+  - path: metrics-server/helmfile.yaml.gotmpl
+  - path: karpenter/helmfile.yaml.gotmpl
+  - path: cluster-autoscaler/helmfile.yaml.gotmpl   # off unless ENABLE_CLUSTER_AUTOSCALER=true
+  - path: reloader/helmfile.yaml.gotmpl
+  - path: keda/helmfile.yaml.gotmpl
+
+  # ── data ──────────────────────────────────────────────────────────────────
+  # minio first — it creates the `database` namespace and is the object store
+  # that mimir/loki/tempo/velero/harbor all write to.
+  - path: minio/helmfile.yaml.gotmpl
+  - path: postgresql/helmfile.yaml.gotmpl
+  - path: redis/helmfile.yaml.gotmpl
+  - path: kafka/helmfile.yaml.gotmpl
+  - path: clickhouse/helmfile.yaml.gotmpl
+
+  # ── observability ─────────────────────────────────────────────────────────
+  # Backends before their clients: loki/tempo/opensearch exist before alloy,
+  # otel-collector and grafana point at them.
+  - path: loki/helmfile.yaml.gotmpl
+  - path: tempo/helmfile.yaml.gotmpl
+  - path: mimir/helmfile.yaml.gotmpl
+  - path: opensearch/helmfile.yaml.gotmpl
+  - path: opensearch-dashboards/helmfile.yaml.gotmpl
+  - path: opentelemetry-collector/helmfile.yaml.gotmpl
+  - path: alloy/helmfile.yaml.gotmpl
+  - path: grafana/helmfile.yaml.gotmpl
+
+  # ── networking ────────────────────────────────────────────────────────────
+  # cert-manager first: it creates the `infra` namespace and must exist before
+  # anything requests a Certificate (vault does, below).
+  - path: cert-manager/helmfile.yaml.gotmpl
+  - path: ingress-nginx/helmfile.yaml.gotmpl
+  - path: kong/helmfile.yaml.gotmpl
+  - path: external-dns/helmfile.yaml.gotmpl
+
+  # ── security ──────────────────────────────────────────────────────────────
+  # After networking: vault's ingress + TLS cert need cert-manager and an
+  # IngressClass. After observability: falco ships alerts to loki.
+  - path: vault/helmfile.yaml.gotmpl
+  - path: external-secrets/helmfile.yaml.gotmpl
+  - path: sealed-secrets/helmfile.yaml.gotmpl
+  - path: kyverno/helmfile.yaml.gotmpl
+  - path: trivy-operator/helmfile.yaml.gotmpl
+  - path: falco/helmfile.yaml.gotmpl
+
+  # ── delivery ──────────────────────────────────────────────────────────────
+  # harbor LAST of the infra tier: it needs postgresql, redis, minio and ingress.
+  - path: argocd/helmfile.yaml.gotmpl
+  - path: velero/helmfile.yaml.gotmpl
+  - path: harbor/helmfile.yaml.gotmpl
+
+  # ── applications ──────────────────────────────────────────────────────────
+  # Always last: they need ingress-nginx (routing) and metrics-server (HPA).
+  # Set APP_TIER_OWNER=argocd to hand this tier to the Argo ApplicationSet
+  # instead — these releases then render with installed:false.
+  - path: be-payment/helmfile.yaml.gotmpl
+  - path: be-user/helmfile.yaml.gotmpl
+  - path: be-notification/helmfile.yaml.gotmpl
+  - path: kong-ingress/helmfile.yaml.gotmpl

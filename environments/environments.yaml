@@ -1,0 +1,42 @@
+# ============================================================
+# Shared environment VALUES — BASE file (included via `bases:`).
+#
+# Loaded by the root helmfile AND every per-domain helmfile, so all releases
+# see the same dev/staging/prod values. Change env-wide defaults (namespace,
+# storageClass, ingress) here in ONE place.
+#
+# ⚠ SECRETS are declared PER-HELMFILE, not here — because SOPS secret paths
+# resolve relative to the evaluating helmfile's cwd. Root uses `environments/secrets/<env>.yaml`;
+# each sub-helmfile uses `../secrets/<env>.yaml`. See any <domain>/helmfile.yaml.gotmpl.
+#
+# Per-tool sizing (replicas/retention/resources) stays in each tool's
+# values.yaml.gotmpl `$size` table — not here.
+# ============================================================
+environments:
+  dev:
+    values:
+      - env: dev
+        namespace: observability
+        profile: dev
+        clusterDomain: cluster.local
+        storageClass: ""
+        ingressClass: nginx-dev
+        ingressDomain: dev.viettq.com
+  staging:
+    values:
+      - env: staging
+        namespace: observability
+        profile: staging
+        clusterDomain: cluster.local
+        storageClass: ""
+        ingressClass: nginx-staging
+        ingressDomain: staging.viettq.com
+  prod:
+    values:
+      - env: prod
+        namespace: observability
+        profile: prod
+        clusterDomain: cluster.local
+        storageClass: ""
+        ingressClass: nginx-prod
+        ingressDomain: viettq.com

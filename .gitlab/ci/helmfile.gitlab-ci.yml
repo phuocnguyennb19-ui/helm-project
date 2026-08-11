@@ -1,0 +1,155 @@
+# ============================================================
+# HELMFILE workflow — deploy INFRASTRUCTURE (selector layer=platform)
+#
+# Include from the root .gitlab-ci.yml:
+#   include: { local: '.gitlab/ci/helmfile.gitlab-ci.yml' }
+#
+# Boundary: this workflow ONLY manages infrastructure (observability, security,
+# data stores, ingress...). The app-tier is managed by Argo CD (.gitlab/ci/argocd.gitlab-ci.yml).
+# → selector `layer=platform` so it never touches app-tier releases.
+#
+# Trigger: changes to any tool/app values or helmfile fragment, or environments/
+# (gitops/ = Argo CD's own workflow).
+#
+# Branch → Env:  dev/develop/feature/* → dev · staging/release/* → staging
+#                main/master → prod (manual)
+#
+# CI/CD vars (group-level): AWS_REGION, DEPLOY_TOOLS_VERSION, SOPS_AGE_PRIVATE_KEY,
+#   DEV_EKS_CLUSTER, STAGING_EKS_CLUSTER, PROD_EKS_CLUSTER
+# ============================================================
+
+# ─── anchors (defined BEFORE use; file-scoped) ───
+.hf-aws-auth: &hf-aws-auth |
+  export AWS_ACCOUNT_ID="${AWS_ACCOUNT_ID:-$(aws sts get-caller-identity --query Account --output text)}"
+  ROLE_ARN="arn:aws:iam::${AWS_ACCOUNT_ID}:role/gitlab-deploy-${DEPLOY_ENV}"
+  CREDS=$(aws sts assume-role --role-arn "$ROLE_ARN" \
+    --role-session-name "gitlab-${CI_JOB_ID}" --duration-seconds 3600 --output json)
+  export AWS_ACCESS_KEY_ID=$(echo $CREDS     | jq -r .Credentials.AccessKeyId)
+  export AWS_SECRET_ACCESS_KEY=$(echo $CREDS | jq -r .Credentials.SecretAccessKey)
+  export AWS_SESSION_TOKEN=$(echo $CREDS     | jq -r .Credentials.SessionToken)
+
+.hf-eks-kubeconfig: &hf-eks-kubeconfig |
+  mkdir -p ~/.aws ~/.kube
+  EKS_CLUSTER="${EKS_CLUSTER:-$(eval echo \$${DEPLOY_ENV^^}_EKS_CLUSTER)}"
+  aws eks update-kubeconfig --name "$EKS_CLUSTER" --region "$AWS_REGION"
+
+.hf-sops-setup: &hf-sops-setup |
+  mkdir -p ~/.config/sops/age
+  echo "$SOPS_AGE_PRIVATE_KEY" > ~/.config/sops/age/keys.txt
+  chmod 600 ~/.config/sops/age/keys.txt
+  export SOPS_AGE_KEY_FILE=~/.config/sops/age/keys.txt
+
+# stages declared in the root .gitlab-ci.yml: hf-lint · hf-diff · hf-deploy
+
+.helmfile:
+  image: $DEPLOY_TOOLS_IMAGE
+  variables:
+    HELMFILE_DIR: .
+  before_script:
+    - *hf-aws-auth
+    - *hf-eks-kubeconfig
+    - *hf-sops-setup
+    - cd "$HELMFILE_DIR"
+    - helmfile -e "$DEPLOY_ENV" deps
+
+# ── LINT — render every release (no cluster needed) ─────────
+.helmfile-lint-changes: &helmfile-lint-changes
+  changes:
+    # The tree is flat — one folder per tool/app — so there is no `platform/**`
+    # prefix to match on. Match the FILE ROLES instead; they are identical in
+    # every folder, which is the point of the layout.
+    - helmfile.yaml.gotmpl         # root include list = deploy order
+    - "environments/**/*"          # env values, helm repos, SOPS secrets
+    - "*/helmfile.yaml.gotmpl"     # any tool/app release definition
+    - "*/values.yaml.gotmpl"       # any tool/app values
+    - "*/values/**/*"              # extra values fragments
+    - "*/files/**/*"               # raw config pulled in via readFile
+    - "*/config/**/*"              # app ConfigMap data
+    - "*/secrets.yaml.gotmpl"      # app SOPS secrets
+    - "common/**/*"                # values layers shared by every app
+    # gitops/ is deliberately absent: it lives at the repo root and is Argo CD's
+    # own workflow (.gitlab/ci/argocd.gitlab-ci.yml).
+    # */manifests/** is also absent on purpose: those are kubectl-applied out of
+    # band, so a helmfile pipeline cannot act on a change to them.
+
+helmfile:lint:
+  extends: .helmfile
+  stage: hf-lint
+  # lint only renders → drop the cluster-dependent before_script
+  before_script:
+    - *hf-sops-setup
+  script:
+    - |
+      for ENV in dev staging prod; do
+        echo "=== helmfile template -e $ENV (layer=platform) ==="
+        helmfile -e "$ENV" -l layer=platform template > /dev/null
+      done
+      echo "[OK] all infrastructure releases render cleanly for dev/staging/prod"
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      <<: *helmfile-lint-changes
+    - if: $CI_COMMIT_BRANCH
+      <<: *helmfile-lint-changes
+
+# ── DIFF — drift vs the cluster (review before sync) ────────
+.helmfile-diff:
+  extends: .helmfile
+  stage: hf-diff
+  script:
+    - helmfile -e "$DEPLOY_ENV" -l layer=platform diff --detailed-exitcode || true
+  allow_failure: true
+
+helmfile:diff:dev:
+  extends: .helmfile-diff
+  variables: { DEPLOY_ENV: dev }
+  rules:
+    - if: $CI_COMMIT_BRANCH =~ /^(dev|develop|feature\/.*)$/
+      <<: *helmfile-lint-changes
+
+helmfile:diff:staging:
+  extends: .helmfile-diff
+  variables: { DEPLOY_ENV: staging }
+  rules:
+    - if: $CI_COMMIT_BRANCH =~ /^(staging|release\/.*)$/
+      <<: *helmfile-lint-changes
+
+helmfile:diff:prod:
+  extends: .helmfile-diff
+  variables: { DEPLOY_ENV: prod }
+  rules:
+    - if: $CI_COMMIT_BRANCH =~ /^(main|master)$/
+      <<: *helmfile-lint-changes
+
+# ── SYNC — apply infrastructure ─────────────────────────────
+.helmfile-sync:
+  extends: .helmfile
+  stage: hf-deploy
+  script:
+    - echo "[INFO] helmfile sync layer=platform → $DEPLOY_ENV"
+    - helmfile -e "$DEPLOY_ENV" -l layer=platform sync
+    - echo "[OK] infrastructure $DEPLOY_ENV synced"
+
+helmfile:sync:dev:
+  extends: .helmfile-sync
+  environment: { name: dev/infra }
+  variables: { DEPLOY_ENV: dev }
+  rules:
+    - if: $CI_COMMIT_BRANCH =~ /^(dev|develop)$/
+      <<: *helmfile-lint-changes
+
+helmfile:sync:staging:
+  extends: .helmfile-sync
+  environment: { name: staging/infra }
+  variables: { DEPLOY_ENV: staging }
+  rules:
+    - if: $CI_COMMIT_BRANCH == "staging"
+      <<: *helmfile-lint-changes
+
+helmfile:sync:prod:
+  extends: .helmfile-sync
+  environment: { name: prod/infra }
+  variables: { DEPLOY_ENV: prod }
+  rules:
+    - if: $CI_COMMIT_BRANCH =~ /^(main|master)$/
+      when: manual                       # prod always requires manual approval
+      <<: *helmfile-lint-changes

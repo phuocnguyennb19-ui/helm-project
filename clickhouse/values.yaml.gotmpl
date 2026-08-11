@@ -1,0 +1,114 @@
+# ============================================================
+# ClickHouse — OLAP / analytics columnar store
+# Chart: bitnami/clickhouse · ns `database`
+#
+# Topology:
+#   dev/staging → 1 shard × 1 replica, keeper embedded (1 node)
+#   prod        → 2 shards × 2 replicas + 3-node ClickHouse Keeper (HA)
+#
+# ⚠ Bitnami image caveat — mirror via Harbor in prod (see postgresql/README).
+#
+# Secrets (SOPS → .Values.secrets.clickhouse.password) → default admin user.
+#
+# What lives where:
+#   values.yaml.gotmpl → shards/replicas, keeper, sizing, metrics
+#   Secret (SOPS)      → admin password (existingSecret)
+#   files/            → extra XML config via `extraOverrides` / configd files
+#
+# For large multi-tenant analytics prod, graduate to the Altinity operator.
+# ============================================================
+{{- $env    := .Environment.Name }}
+{{- $g      := .Values }}
+{{- $sc     := $g.storageClass }}
+{{- $isProd := eq $env "prod" }}
+
+{{- $size := dict
+  "dev"     (dict "shards" 1 "replicas" 1 "keeper" 1 "storage" "10Gi"  "cpuReq" "250m" "memReq" "512Mi" "cpuLim" "1" "memLim" "2Gi")
+  "staging" (dict "shards" 1 "replicas" 1 "keeper" 1 "storage" "20Gi"  "cpuReq" "500m" "memReq" "1Gi"   "cpuLim" "1" "memLim" "2Gi")
+  "prod"    (dict "shards" 2 "replicas" 2 "keeper" 3 "storage" "100Gi" "cpuReq" "1"    "memReq" "4Gi"   "cpuLim" "4" "memLim" "8Gi")
+}}
+{{- $c := index $size $env }}
+
+fullnameOverride: clickhouse
+
+global:
+  imageRegistry: ""                    # set to harbor.<domain> in prod (Bitnami mirror)
+
+shards: {{ $c.shards }}
+replicaCount: {{ $c.replicas }}
+
+auth:
+  username: admin
+  existingSecret: clickhouse
+  existingSecretKey: admin-password
+
+# ── Custom server config: mounted as ConfigMap from files/config.d ──
+# XML overrides (logging, profiles, quotas, prometheus) live in
+# files/config.d/custom.xml; readFile keeps it the source of truth and the
+# chart mounts it into /etc/clickhouse-server/config.d/.
+extraOverrides: |
+{{ readFile "files/config.d/custom.xml" | indent 2 }}
+
+extraDeploy:
+  - apiVersion: v1
+    kind: Secret
+    metadata:
+      name: clickhouse
+      namespace: database
+    type: Opaque
+    stringData:
+      admin-password: {{ .Values.secrets.clickhouse.password | quote }}
+
+persistence:
+  enabled: true
+  size: {{ $c.storage }}
+  {{- if $sc }}
+  storageClass: {{ $sc }}
+  {{- end }}
+
+resources:
+  requests: { cpu: {{ $c.cpuReq }}, memory: {{ $c.memReq }} }
+  limits:   { cpu: {{ $c.cpuLim }}, memory: {{ $c.memLim }} }
+
+# ── ClickHouse Keeper (Raft coordination, replaces ZooKeeper) ──
+keeper:
+  enabled: true
+  replicaCount: {{ $c.keeper }}
+  persistence:
+    enabled: true
+    size: {{ ternary "20Gi" "5Gi" $isProd }}
+    {{- if $sc }}
+    storageClass: {{ $sc }}
+    {{- end }}
+
+# ── Hardening ───────────────────────────────────────────────
+podSecurityContext:
+  enabled: true
+  fsGroup: 1001
+containerSecurityContext:
+  enabled: true
+  runAsUser: 1001
+  runAsNonRoot: true
+  allowPrivilegeEscalation: false
+  seccompProfile: { type: RuntimeDefault }
+  capabilities: { drop: [ ALL ] }
+
+podAntiAffinityPreset: {{ $isProd | ternary "hard" "soft" }}
+pdb:
+  create: {{ $isProd }}
+  maxUnavailable: 1
+
+metrics:
+  enabled: true
+  serviceMonitor:
+    enabled: true
+    labels:
+      release: kube-prometheus-stack
+
+networkPolicy:
+  enabled: {{ $isProd }}
+  allowExternal: false
+
+# Expose HTTP(8123)/native(9000) as ClusterIP only; query via internal svc.
+service:
+  type: ClusterIP

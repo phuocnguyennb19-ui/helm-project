@@ -1,0 +1,161 @@
+# ============================================================
+# Harbor — private container/OCI + Helm registry with image scanning
+# Chart: harbor/harbor · ns `harbor`
+#
+# Reuses the shared platform stores (no bundled DB/cache/objectstore):
+#   database → PostgreSQL   (release/postgresql, db `registry`)
+#   cache    → Redis        (release/redis)
+#   storage  → MinIO S3      (release/minio, bucket `harbor-registry`)
+#   scanner  → bundled Trivy (also feeds cluster-wide trivy-operator context)
+#
+# Also serves as the Bitnami image mirror (proxy-cache project `bitnami`) so
+# data-store charts can pin pull-through images — closing the Bitnami-2025 gap.
+#
+# What lives where:
+#   values.yaml.gotmpl → expose/ingress, external DB/redis/S3 wiring, scanning
+#   Secret (SOPS)      → admin password + external DB/redis/S3 credentials
+#   config/            → n/a (Harbor is API/DB-driven post-install)
+# ============================================================
+{{- $env    := .Environment.Name }}
+{{- $g      := .Values }}
+{{- $isProd := eq $env "prod" }}
+{{- $isDev  := eq $env "dev" }}
+{{- $host   := printf "harbor.%s" $g.ingressDomain }}
+
+{{- $size := dict
+  "dev"     (dict "replicas" 1 "cpuReq" "100m" "memReq" "256Mi" "cpuLim" "500m" "memLim" "512Mi")
+  "staging" (dict "replicas" 1 "cpuReq" "200m" "memReq" "512Mi" "cpuLim" "1"    "memLim" "1Gi")
+  "prod"    (dict "replicas" 2 "cpuReq" "500m" "memReq" "1Gi"   "cpuLim" "2"    "memLim" "2Gi")
+}}
+{{- $c := index $size $env }}
+
+fullnameOverride: harbor
+externalURL: https://{{ $host }}
+
+# ── Expose via ingress-nginx ────────────────────────────────
+expose:
+  type: ingress
+  tls:
+    enabled: {{ not $isDev }}
+    certSource: secret
+    secret:
+      secretName: harbor-tls
+  ingress:
+    hosts:
+      core: {{ $host }}
+    className: {{ $g.ingressClass }}
+    annotations:
+      nginx.ingress.kubernetes.io/ssl-redirect: {{ $isDev | ternary "\"false\"" "\"true\"" }}
+      nginx.ingress.kubernetes.io/proxy-body-size: "0"   # allow large image layers
+
+# ── Admin password (SOPS) ───────────────────────────────────
+existingSecretAdminPassword: harbor-admin
+existingSecretAdminPasswordKey: password
+
+# ── External PostgreSQL (shared) ────────────────────────────
+database:
+  type: external
+  external:
+    host: postgresql.database.svc.{{ $g.clusterDomain }}
+    port: "5432"
+    username: appuser
+    coreDatabase: registry
+    # Same reasoning as redis below — avoid existingSecret so no cluster lookup
+    # is needed at render time and the first install can bootstrap itself.
+    password: {{ .Values.secrets.postgresql.password | quote }}
+    sslmode: {{ $isProd | ternary "require" "disable" }}
+
+# ── External Redis (shared) ─────────────────────────────────
+# ⚠ TOPOLOGY DIFFERS PER ENV. redis/values.yaml.gotmpl runs standalone in
+#   dev/staging (Service `redis-master`) but replication + Sentinel in prod,
+#   where the bitnami chart stops creating `redis-master` entirely. Harbor
+#   supports Sentinel natively via addr=<sentinel hosts> + sentinelMasterSet.
+#
+# ⚠ NOT using `existingSecret` on purpose: the chart resolves it with
+#   `lookup "v1" "Secret" ...` (_helpers.tpl:190), which returns nil whenever
+#   there is no cluster (every `helm template` / `helmfile lint` run) and also
+#   on first install, because the Secret would be created by this same release.
+#   `password` is read straight from SOPS at render time instead — same
+#   exposure as the extraDeploy Secret it replaces, minus the chicken-and-egg.
+redis:
+  type: external
+  external:
+    {{- if $isProd }}
+    addr: redis.database.svc.{{ $g.clusterDomain }}:26379
+    sentinelMasterSet: mymaster
+    {{- else }}
+    addr: redis-master.database.svc.{{ $g.clusterDomain }}:6379
+    {{- end }}
+    password: {{ .Values.secrets.redis.password | quote }}
+
+# ── Object storage: MinIO S3 (shared) ───────────────────────
+persistence:
+  enabled: true
+  imageChartStorage:
+    type: s3
+    disableredirect: true              # required for MinIO (no signed-redirect)
+    s3:
+      region: us-east-1
+      bucket: harbor-registry
+      regionendpoint: http://minio.database.svc.{{ $g.clusterDomain }}:9000
+      accesskey: harbor
+      secretkey: {{ .Values.secrets.minio.harborSecretKey | quote }}
+      secure: false
+  # Component-level PVCs (jobservice logs, trivy cache, database if internal).
+  persistentVolumeClaim:
+    jobservice:
+      jobLog:
+        storageClass: {{ $g.storageClass | quote }}
+        size: {{ $isProd | ternary "5Gi" "1Gi" }}
+    trivy:
+      storageClass: {{ $g.storageClass | quote }}
+      size: {{ $isProd | ternary "10Gi" "5Gi" }}
+
+# ── Vulnerability scanning ──────────────────────────────────
+trivy:
+  enabled: true
+  offlineScan: false
+  resources:
+    requests: { cpu: 200m, memory: 512Mi }
+    limits:   { cpu: 1,    memory: 1Gi }
+
+# ── Component replicas + resources ──────────────────────────
+portal:
+  replicas: {{ $c.replicas }}
+core:
+  replicas: {{ $c.replicas }}
+  resources:
+    requests: { cpu: {{ $c.cpuReq }}, memory: {{ $c.memReq }} }
+    limits:   { cpu: {{ $c.cpuLim }}, memory: {{ $c.memLim }} }
+registry:
+  replicas: {{ $c.replicas }}
+jobservice:
+  replicas: {{ $c.replicas }}
+
+# ── Internal TLS between components (prod) ──────────────────
+internalTLS:
+  enabled: {{ $isProd }}
+
+# ── Metrics ─────────────────────────────────────────────────
+metrics:
+  enabled: true
+  serviceMonitor:
+    enabled: true
+    additionalLabels:
+      release: kube-prometheus-stack
+
+# ── Secrets rendered from SOPS ──────────────────────────────
+# Only the admin password still needs a standalone Secret: it is consumed via
+# `existingSecretAdminPassword`, which the chart reads with a normal secretKeyRef
+# (no `lookup`), so extraDeploy in the same release is safe here.
+#
+# The DB / Redis / S3 credentials moved INTO their own value blocks above —
+# those paths went through `lookup "v1" "Secret"`, which cannot work during
+# `helm template` or on a first install.
+extraDeploy:
+  - apiVersion: v1
+    kind: Secret
+    metadata: { name: harbor-admin, namespace: harbor }
+    type: Opaque
+    stringData:
+      password: {{ .Values.secrets.harbor.adminPassword | quote }}

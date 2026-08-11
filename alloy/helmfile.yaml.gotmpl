@@ -1,0 +1,30 @@
+# ============================================================
+# alloy — telemetry collector → loki. Order: after loki.
+#
+# Self-contained helmfile state. Deploy this tool alone:
+#   helmfile -e dev -f alloy/helmfile.yaml.gotmpl sync
+#
+# ⚠ Each folder is a SEPARATE state, so `needs` cannot reference a release in
+#   another folder. Deploy ORDER lives in the root helmfile.yaml.gotmpl include
+#   list — that list is load-bearing, this file must not encode cross-tool order.
+# ============================================================
+bases:
+  - ../environments/environments.yaml
+  - ../environments/repositories.yaml
+environments:
+  dev:     { secrets: [ ../environments/secrets/dev.yaml ] }
+  staging: { secrets: [ ../environments/secrets/staging.yaml ] }
+  prod:    { secrets: [ ../environments/secrets/prod.yaml ] }
+
+---
+{{- $env := .Environment.Name }}
+
+releases:
+  - name: alloy
+    namespace: observability
+    chart: grafana/alloy
+    version: 1.11.0
+    missingFileHandler: Warn
+    labels: { name: alloy, layer: platform, tier: infra, component: logs, env: "{{ $env }}" }
+    values:
+      - values.yaml.gotmpl

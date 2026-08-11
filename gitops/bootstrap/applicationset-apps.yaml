@@ -1,0 +1,110 @@
+# ============================================================
+# ApplicationSet — generates one Application per env × per directory under
+# gitops/apps/*.
+#
+# Add a new app = create gitops/apps/<name>/values.yaml plus a
+# per-env overlay values-<env>.yaml, and commit. Nothing to edit here.
+#
+# ── OWNERSHIP ───────────────────────────────────────────────────────────────
+# The app-tier has TWO possible owners; only one may be active (see the header
+# of helmfile.yaml.gotmpl):
+#   APP_TIER_OWNER=helmfile → helmfile owns the app releases. DO NOT apply this
+#                             ApplicationSet, or Argo and helmfile will fight
+#                             over the same Deployments (selfHeal + prune vs
+#                             helmfile sync = an endless revert loop).
+#   APP_TIER_OWNER=argocd   → apply this; set the helmfile releases to
+#                             installed:false.
+#
+# ── SOURCES ─────────────────────────────────────────────────────────────────
+# Multi-source:
+#   1) charts/application read straight from git (no OCI registry needed)
+#   2) the same repo under ref `values`, so source (1) can reference $values
+# App secrets come from ESO/SealedSecrets, never from these values files.
+# ============================================================
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: platform-apps
+  namespace: infra
+spec:
+  goTemplate: true
+  goTemplateOptions: ["missingkey=error"]
+
+  generators:
+    # Matrix: every app directory × every environment. Previously a bare git
+    # generator produced ONE Application per app, all hardcoded to namespace
+    # `dev` — staging and prod could never be delivered through GitOps.
+    - matrix:
+        generators:
+          - git:
+              # GitLab is the source of truth: that is where CI runs and where
+              # the chart is published from. This used to point at a GitHub
+              # mirror (phuocnguyennb19-ui/helm-project @ master-v1), so Argo
+              # and CI could drift apart silently.
+              repoURL: https://gitlab.com/myorg/helm-project-v3.git
+              revision: main
+              directories:
+                - path: gitops/apps/*
+          - list:
+              elements:
+                - env: dev
+                  autoSync: "true"
+                - env: staging
+                  autoSync: "true"
+                # Prod does NOT self-heal or prune automatically: a bad commit
+                # would otherwise roll out to production with no human in the
+                # loop, and prune can delete live resources. Sync prod from the
+                # Argo UI/CLI after review.
+                - env: prod
+                  autoSync: "false"
+
+  template:
+    metadata:
+      name: '{{.path.basename}}-{{.env}}'
+      namespace: infra
+      labels:
+        app.kubernetes.io/part-of: platform
+        app.kubernetes.io/instance: '{{.path.basename}}'
+        environment: '{{.env}}'
+      finalizers:
+        - resources-finalizer.argocd.argoproj.io
+    spec:
+      project: platform
+      sources:
+        - repoURL: https://gitlab.com/myorg/helm-project-v3.git
+          targetRevision: main
+          path: charts/application
+          helm:
+            releaseName: '{{.path.basename}}'
+            valueFiles:
+              - '$values/{{.path.path}}/values.yaml'
+              # Per-env overlay: image tag, replicas, ingress host, class.
+              - '$values/{{.path.path}}/values-{{.env}}.yaml'
+        - repoURL: https://gitlab.com/myorg/helm-project-v3.git
+          targetRevision: main
+          ref: values
+      destination:
+        server: https://kubernetes.default.svc
+        namespace: '{{.env}}'
+      syncPolicy:
+        # `automated` is added per-env by templatePatch below — it cannot live
+        # here, because a Go `{{- if }}` block placed directly in the template
+        # would make this manifest invalid YAML (kubectl parses the file long
+        # before the ApplicationSet controller evaluates any template).
+        syncOptions:
+          - CreateNamespace=true
+          - ApplyOutOfSyncOnly=true
+        retry:
+          limit: 3
+          backoff: { duration: 15s, factor: 2, maxDuration: 3m }
+
+  # templatePatch is a STRING, so Go template control flow is legal here and
+  # the surrounding document stays valid YAML. Merged over `template` above.
+  templatePatch: |
+    {{- if eq .autoSync "true" }}
+    spec:
+      syncPolicy:
+        automated:
+          prune: true
+          selfHeal: true
+    {{- end }}

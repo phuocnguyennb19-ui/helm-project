@@ -1,0 +1,102 @@
+# be-payment — plain values for the charts/application chart (argocd renders natively)
+# NO gotmpl, NO secrets in this file. Secrets come from ESO/SealedSecrets →
+# a Secret named `be-payment` → loaded via extraEnvFrom.
+replicaCount: 2
+
+image:
+  repository: be-payment    # registry comes from global.imageRegistry in values-<env>.yaml
+  tag: "1.0.0"                                           # bump tag = deploy a new version
+  pullPolicy: IfNotPresent
+
+service:
+  type: ClusterIP
+  port: 80
+  targetPort: 8080
+
+extraPorts:
+  - { name: metrics, containerPort: 9090, protocol: TCP }
+
+# Secret created by ESO/SealedSecrets in the target ns (never commit the values).
+extraEnvFrom:
+  - secretRef:
+      name: be-payment
+
+# Tool-level env (map) — inherited by all containers. Values pass through `tpl`.
+env:
+  LOG_LEVEL: info
+  HTTP_PORT: "8080"
+# Secret env (inline via tpl). Prefer extraEnvFrom (below) for the secure path.
+# secretEnv:
+#   JWT_SECRET: "{{ .Values.secrets.be-payment.JWT_SECRET }}"
+
+resources:
+  requests: { cpu: 100m, memory: 128Mi }
+  limits:   { cpu: 500m, memory: 512Mi }
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  fsGroup: 10001
+  # Required by Pod Security Admission `restricted`, which now applies to the
+  # dev/staging/prod namespaces (bootstrap/manifests/namespaces.yaml).
+  seccompProfile:
+    type: RuntimeDefault
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  runAsNonRoot: true
+  capabilities: { drop: [ ALL ] }
+  seccompProfile:
+    type: RuntimeDefault
+
+probes:
+  liveness:
+    httpGet: { path: /healthz, port: http }
+    initialDelaySeconds: 10
+    periodSeconds: 15
+  readiness:
+    httpGet: { path: /readyz, port: http }
+    initialDelaySeconds: 5
+    periodSeconds: 10
+
+autoscaling:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 6
+  targetCPUUtilizationPercentage: 70
+
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+
+ingress:
+  enabled: true
+  className: nginx-dev                    # change per env (nginx-staging / nginx-prod)
+  hosts:
+    - host: payment.dev.viettq.com
+      paths:
+        - { path: /, pathType: Prefix }
+
+# DB migration runs before the app starts.
+initContainers:
+  - name: migrate
+    command: ["./app"]
+    args: ["migrate", "--up"]
+    resources:
+      requests: { cpu: 100m, memory: 128Mi }
+      limits:   { cpu: 500m, memory: 256Mi }
+
+# readOnlyRootFilesystem: true above means the container FS is not writable.
+# Most runtimes still need a writable /tmp, so back it with an in-memory
+# volume — the same pattern common/common.yaml.gotmpl uses for the
+# helmfile path. Without this the process fails on its first temp-file write.
+extraVolumes:
+  - name: tmp
+    emptyDir:
+      medium: Memory
+      sizeLimit: 128Mi
+
+extraVolumeMounts:
+  - name: tmp
+    mountPath: /tmp

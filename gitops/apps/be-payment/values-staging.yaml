@@ -1,0 +1,42 @@
+# ============================================================
+# be-payment — staging overlay. Layered by the ApplicationSet AFTER values.yaml:
+#   valueFiles: [ $values/.../values.yaml, $values/.../values-staging.yaml ]
+#
+# Only what differs per environment lives here. The ApplicationSet renders one
+# Application per env, so this file is what makes staging/prod reachable
+# through GitOps at all — previously every generated Application was pinned to
+# namespace `dev`.
+#
+# Image tag: bump on release. Argo has no CI variable to read, so the tag is
+# committed — that commit IS the deploy trigger.
+# ============================================================
+global:
+  imageRegistry: harbor.staging.viettq.com
+
+image:
+  repository: be-payment
+  tag: "1.0.0"
+
+replicaCount: 2
+
+autoscaling:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 5
+
+ingress:
+  className: nginx-staging
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-staging
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+  hosts:
+    - host: payment.staging.viettq.com
+      paths:
+        - { path: /, pathType: Prefix }
+  tls:
+    - secretName: be-payment-tls
+      hosts: [ "payment.staging.viettq.com" ]
+
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
