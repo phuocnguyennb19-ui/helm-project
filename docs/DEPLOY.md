@@ -51,9 +51,9 @@ Two independent delivery paths:
 
 > ⚠ The app tier must have **exactly one owner**. See [§6.0](#60-choose-the-app-tier-owner).
 
-Two manifests are applied with `kubectl`, not helmfile, because helmfile ordering cannot
-express them: `bootstrap/manifests/namespaces.yaml` (**first**) and
-`bootstrap/manifests/network-policies.yaml` (**last**).
+Two manifest sets are applied with `kubectl`, not helmfile, because helmfile ordering
+cannot express them: `bootstrap/manifests/namespaces.yaml` (**first**) and
+`network-policies/manifests/` (**last**).
 
 ---
 
@@ -237,7 +237,7 @@ cluster base  →  data  →  observability  →  networking  →  security  →
 | 8 | security | `helmfile -e $ENV -f <tool>/helmfile.yaml.gotmpl sync` (§6.4) | ✅ |
 | 9 | delivery | `helmfile -e $ENV -f <tool>/helmfile.yaml.gotmpl sync` (§6.4) | ✅ |
 | 10 | Kyverno policies | `kubectl apply -f kyverno/manifests/` | recommended |
-| 11 | NetworkPolicies | `kubectl apply -f bootstrap/manifests/network-policies.yaml` | recommended |
+| 11 | NetworkPolicies | `kubectl apply -f network-policies/manifests/` | recommended |
 | 12a | Apps via helmfile | `helmfile -e $ENV -l layer=app sync` | pick one |
 | 12b | Apps via Argo CD | `kubectl apply -f gitops/root-app.yaml` | pick one |
 
@@ -335,7 +335,7 @@ kubectl wait --for=condition=Available deploy/kyverno-admission-controller -n in
 kubectl apply -f kyverno/manifests/policies.yaml
 kubectl apply -f kyverno/manifests/policies-supplychain.yaml
 
-kubectl apply -f bootstrap/manifests/network-policies.yaml     # LAST
+kubectl apply -f network-policies/manifests/                   # LAST
 ```
 
 Most policies are `failureAction: Audit`. Read the reports before enforcing anything:
@@ -699,7 +699,6 @@ deploy, verify, rollback, monitoring/alerting, troubleshooting.
 | be-payment | `payment.<domain>` | `<env>` | [be-payment](../be-payment/README.md) |
 | be-user | `user.<domain>` | `<env>` | [be-user](../be-user/README.md) |
 | be-notification | internal | `<env>` | [be-notification](../be-notification/README.md) |
-| kong-ingress | none | `<env>` | [kong-ingress](../kong-ingress/README.md) |
 
 ### Decisions to make once per cluster
 
@@ -707,7 +706,6 @@ deploy, verify, rollback, monitoring/alerting, troubleshooting.
 |---|---|---|
 | App-tier owner: helmfile **or** Argo CD | `APP_TIER_OWNER` | [APPS.md](APPS.md) |
 | Node autoscaler: Karpenter **or** cluster-autoscaler | `ENABLE_CLUSTER_AUTOSCALER` | [karpenter](../karpenter/README.md) |
-| Gateway: `kong` **or** `kong-ingress` | helmfile `installed:` | [kong-ingress](../kong-ingress/README.md) |
 | Bitnami images: docker.io **or** Harbor mirror | `global.imageRegistry` | [postgresql](../postgresql/README.md) |
 | Secrets: SOPS / Sealed Secrets / ESO+Vault | per secret | [sealed-secrets](../sealed-secrets/README.md) |
 | Argo CD prod access: SSO **before** first sync | `argocd/values.yaml.gotmpl` | [argocd](../argocd/README.md) |
@@ -719,7 +717,6 @@ deploy, verify, rollback, monitoring/alerting, troubleshooting.
 - **OpenSearch ships demo TLS certs + default admin password** — replace for staging/prod.
 - **`<ACCOUNT_ID>` / `my-eks-<env>` placeholders** in karpenter, cluster-autoscaler,
   external-dns and velero must be replaced before those releases work.
-- **`kong-ingress` overlaps `kong`** — consolidate on one.
 
 ---
 

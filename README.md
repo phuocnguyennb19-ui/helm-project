@@ -61,11 +61,12 @@ helm-project-v3/
 ├── argocd/  velero/  harbor/
 │
 │   # ── APPLICATIONS — one folder = one charts/application release (layer=app) ──
-├── be-payment/  be-user/  be-notification/  kong-ingress/
+├── be-payment/  be-user/  be-notification/
 ├── common/                      #   values layers shared by every app
 │
 │   # ── KUBECTL-ONLY (no helm release) ──
-├── bootstrap/manifests/         # namespaces + PSA + NetworkPolicies — apply FIRST
+├── bootstrap/manifests/         # namespaces + PSA — apply FIRST
+├── network-policies/manifests/  # zero-trust ingress, per tier — apply LAST
 ├── gateway-api/manifests/       # Gateway API CRDs + the Gateway object
 │
 ├── charts/application/          # in-house Helm chart SOURCE (published to OCI)

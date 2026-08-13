@@ -31,8 +31,7 @@ ingress:
   #     tls:
   #       - secretName: <svc>-tls
   #         hosts: [ "<svc>.viettq.com" ]
-  #   (be-payment and be-user do; be-notification and kong-ingress disable
-  #   ingress entirely.)
+  #   (be-payment and be-user do; be-notification disables ingress entirely.)
 
 # ── Network Policy ────────────────────────────────────────────
 networkPolicy:
@@ -45,9 +44,10 @@ networkPolicy:
     # ⚠ REQUIRED. Once this rule carries a `from` list, ONLY those peers are
     #   allowed — same-namespace traffic is NOT implicit. Without this every
     #   in-cluster call between prod services (be-payment → be-notification,
-    #   be-user → be-notification) is silently dropped by the CNI, and there is
-    #   no NetworkPolicy in bootstrap/manifests covering the dev/staging/prod
-    #   namespaces to compensate.
+    #   be-user → be-notification) is silently dropped by the CNI.
+    #   network-policies/manifests/30-application.yaml now ships a namespace-wide
+    #   allow-intra-namespace that would compensate, but do NOT rely on it: it is
+    #   applied by kubectl at the end of a build, not by this release.
     allowSameNamespace: true
     # ingress-nginx runs in ns `infra` (ingress-nginx/helmfile.yaml.gotmpl), NOT in a
     # namespace called `ingress-nginx` — that selector matched nothing and the
@@ -72,8 +72,8 @@ networkPolicy:
       enabled: true
     toNamespaces:
       # ── Data stores (all live in ns `database`) ──
-      # bootstrap/manifests/network-policies.yaml has the matching ingress rule on the
-      # `database` side; both are required.
+      # network-policies/manifests/20-database.yaml has the matching ingress rule
+      # (the `postgresql` / `redis` / `kafka` workload rules) on the `database` side; both are required.
       - namespace: database
         ports:
           - protocol: TCP

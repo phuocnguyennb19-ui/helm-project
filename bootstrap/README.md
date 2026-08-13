@@ -1,12 +1,16 @@
-# bootstrap — Deploy (namespaces + NetworkPolicies)
+# bootstrap — Deploy (namespaces + PSA)
 
-Raw manifests, **not** Helm releases. They bracket the whole platform install:
-namespaces go in **before everything**, NetworkPolicies go in **after everything**.
+Raw manifests, **not** Helm releases. Namespaces go in **before everything** —
+they are step 1 of any cluster build.
 
 | File | When | Command |
 |---|---|---|
 | `namespaces.yaml` | **step 1** of any cluster build | `kubectl apply -f bootstrap/manifests/namespaces.yaml` |
-| `network-policies.yaml` | **last**, once the stack is healthy | `kubectl apply -f bootstrap/manifests/network-policies.yaml` |
+
+> **NetworkPolicies moved.** They now live in their own directory,
+> [`network-policies/`](../network-policies/README.md), and are still applied
+> **last**, once the stack is healthy:
+> `kubectl apply -f network-policies/manifests/`
 
 ---
 
@@ -39,27 +43,22 @@ security boundary at all.
 
 ---
 
-## 2. network-policies.yaml — zero-trust ingress
+## 2. NetworkPolicies — moved to `network-policies/`
 
-Default-deny **ingress** on the infra leaf namespaces, allowing only:
+Zero-trust ingress policies used to live here as `manifests/network-policies.yaml`.
+They now have their own directory so that policies have a single home — see
+[`network-policies/README.md`](../network-policies/README.md).
 
-- traffic inside the same namespace,
-- from `observability` (Prometheus scraping `/metrics`),
-- from `infra` (ingress-nginx reaching UIs such as Grafana).
-
-**Egress is deliberately left open** (phase 1). Restrict it only after the real flows
-are mapped: S3/MinIO, ACME, Git, cloud APIs, DNS.
+The ordering contract is unchanged: namespaces **first**, policies **last**.
 
 ```bash
-# apply LAST — after every domain is synced and healthy
-kubectl apply -f bootstrap/manifests/network-policies.yaml
-kubectl get netpol -A
+kubectl apply -f network-policies/manifests/    # after every release is healthy
 ```
 
-> ⚠ The `infra` namespace intentionally has **no** default-deny policy: it hosts
-> admission/conversion webhooks (cert-manager, external-secrets, kyverno, ingress-nginx)
-> that the API server must reach. A default-deny there breaks the cluster control path.
-> Harden `infra` separately with API-server-aware allow rules.
+The `infra` namespace still has **no** default-deny policy, deliberately: it hosts
+admission/conversion webhooks (cert-manager, external-secrets, kyverno, ingress-nginx)
+that the API server must reach. That reasoning, and the pattern for hardening it, is
+documented in the new directory.
 
 ---
 
@@ -69,24 +68,16 @@ kubectl get netpol -A
 # PSA actually labelled
 kubectl get ns infra observability database velero trivy-system \
   -o custom-columns=NS:.metadata.name,ENFORCE:.metadata.labels.pod-security\\.kubernetes\\.io/enforce
-
-# Policies present and selecting pods
-kubectl get netpol -A
-kubectl -n observability describe netpol default-deny-ingress
-
-# Nothing broke: Prometheus still scrapes, ingress still routes
-kubectl -n observability port-forward svc/kube-prometheus-stack-prometheus 9090:9090 &
-curl -s localhost:9090/api/v1/targets | jq '[.data.activeTargets[]|select(.health!="up")]|length'
 ```
+
+Namespace pods should schedule normally; a rejection naming `violates PodSecurity`
+means the workload needs a looser level than the label allows.
 
 ---
 
 ## 4. Rollback
 
 ```bash
-# NetworkPolicies — safe to remove; this only widens access
-kubectl delete -f bootstrap/manifests/network-policies.yaml
-
 # Namespaces — DO NOT delete. Deleting a namespace cascade-deletes every release in it.
 ```
 

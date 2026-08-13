@@ -89,7 +89,7 @@ Alert on `ScalingActive=false` — that is the symptom users actually feel.
 | Symptom | Cause / fix |
 |---|---|
 | `x509: certificate signed by unknown authority` in logs | Kubelet serving cert not signed by cluster CA → enable `--kubelet-insecure-tls` (non-prod) or fix kubelet serving certs (prod, preferred). |
-| APIService `Available=False`, `FailedDiscoveryCheck` | Network policy or aggregation layer blocking the API server → metrics-server:443. Check `bootstrap/manifests/network-policies.yaml`. |
+| APIService `Available=False`, `FailedDiscoveryCheck` | Network policy or aggregation layer blocking the API server → metrics-server:443. Check `network-policies/manifests/` — note `kube-system` has no policy today, so look for a policy added elsewhere. |
 | `unable to fully scrape metrics from node` | Node unreachable on `InternalIP` — verify `--kubelet-preferred-address-types` order matches your infra. |
 | HPA shows `<unknown>/80%` | metrics-server not Ready, or the workload has no resource `requests` defined. |
 

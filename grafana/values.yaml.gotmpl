@@ -95,6 +95,22 @@ persistence:
   storageClassName: {{ $sc }}
   {{- end }}
 
+# ⚠ MUST stay false. The chart's init-chown-data container runs
+# `chown -R 472:472 /var/lib/grafana` as UID 0 with `capabilities.drop: [ALL]`
+# plus `add: [CHOWN]`. CHOWN lets it change ownership, but DAC_OVERRIDE — which
+# is what lets root traverse a directory it has no rwx on — is dropped. Grafana
+# creates `pdf/`, `png/` and `csv/` as mode 0700 owned by 472, so on the SECOND
+# install onwards `chown -R` cannot descend into them and exits 1:
+#     chown: /var/lib/grafana/pdf: Permission denied
+# The pod never starts (Init:Error) and helm blocks until timeout.
+#
+# The container is redundant anyway: podSecurityContext.fsGroup (472, above)
+# already makes the kubelet set group ownership on the volume at mount time.
+# Disabling it also removes the only root container in this release, which is
+# what the PSS-restricted posture in this file is aiming for.
+initChownData:
+  enabled: false
+
 # ── App Hardening (grafana.ini) ─────────────────────────────
 grafana.ini:
   server:

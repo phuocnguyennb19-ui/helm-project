@@ -20,10 +20,13 @@ Implements both `GatewayClass: kong` and the classic `ingressClassName: kong`.
 | staging | 2 | **disabled** (TLS only) | no |
 | prod | 3 | **disabled** (TLS only) | HPA 3→6, PDB `minAvailable: 1` |
 
-> ⚠ **Overlaps with `kong-ingress`.** That app-tier release is a second, hand-rolled
-> Kong on `charts/application` with no controller and no Gateway API wiring. Run **one**:
-> production-grade → delete `kong-ingress`; or keep it → set this release
-> `installed: false`. See `kong-ingress/README.md`.
+> **Sole gateway.** The overlapping app-tier release `kong-ingress` — a second,
+> hand-rolled Kong on `charts/application` — was deleted in favour of this one.
+> It ran DB-less with no `KONG_DECLARATIVE_CONFIG` and no controller, so nothing
+> ever supplied it a configuration: `/status/ready` returned `503 no
+> configuration available` permanently and the release could never reach Ready
+> in **any** environment. This release does not have that problem because
+> `ingressController.enabled: true` supplies config from Ingress/CRDs.
 
 ---
 

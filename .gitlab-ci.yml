@@ -222,7 +222,6 @@ chart:lint:
         - be-payment/**/*
         - be-user/**/*
         - be-notification/**/*
-        - kong-ingress/**/*
   script:
     # `ct`-style value matrix: each charts/application/ci/*-values.yaml is a
     # separate case. Without this, only the default path is ever exercised and a
@@ -245,7 +244,7 @@ chart:lint:
       set -eu
       fail=0
       for env in dev staging prod; do
-        for svc in be-user be-payment be-notification kong-ingress; do
+        for svc in be-user be-payment be-notification; do
           [ -f "${svc}/values.yaml.gotmpl" ] || continue
           echo "── render ${svc} @ ${env}"
           if ! CHART_PATH="$(pwd)/charts/application" \

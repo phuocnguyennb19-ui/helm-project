@@ -8,7 +8,6 @@ Deploy **last**: they need `ingress-nginx` and `metrics-server`.
 | `be-payment` | `payment.<domain>` | ✅ | ✅ | [be-payment/README.md](../be-payment/README.md) |
 | `be-user` | `user.<domain>` | ✖ | ✖ | [be-user/README.md](../be-user/README.md) |
 | `be-notification` | none (internal) | ✖ | ✖ | [be-notification/README.md](../be-notification/README.md) |
-| `kong-ingress` | none | ✖ | ✖ | [kong-ingress/README.md](../kong-ingress/README.md) |
 
 The ConfigMap / Secret columns describe what is **present on disk** — the helmfile
 detects them, so this table is documentation, not configuration. Nothing breaks if
@@ -164,7 +163,7 @@ Under Argo CD: `argocd app rollback <app> <ID>`, or `git revert` the tag commit.
 | Pods `ImagePullBackOff` | `global.imageRegistry` (from `common/<env>.yaml.gotmpl`) + `IMAGE_TAG` — the image must exist in Harbor for that env. |
 | Admission rejects the pod | `require-trusted-registry` is **Enforce** for `dev/staging/prod`: images must come from `harbor.*.viettq.com/*` or `registry.gitlab.com/myorg/*`. |
 | SSL error on the ingress host | `ssl-redirect: true` with no `tls:` block. Every service enabling ingress must set **both** `hosts` and `tls` (see `common/prod.yaml.gotmpl`). |
-| App cannot reach Postgres/Redis/Kafka | NetworkPolicy — check `bootstrap/manifests/network-policies.yaml` and the egress rules in `common/<env>.yaml.gotmpl`. |
+| App cannot reach Postgres/Redis/Kafka | NetworkPolicy — check `network-policies/manifests/20-database.yaml` and the egress rules in `common/<env>.yaml.gotmpl`. Both halves are required. |
 | Config change has no effect | Workload missing the Reloader annotation — see `reloader/README.md`. |
 | Argo reverts a helmfile deploy | Both owners active. Fix `APP_TIER_OWNER`. |
 | Secret decryption fails | `SOPS_AGE_KEY_FILE` unset, or `environments/secrets/<env>.yaml` not encrypted. |
@@ -173,10 +172,11 @@ Under Argo CD: `argocd app rollback <app> <ID>`, or `git revert` the tag commit.
 
 ## 8. Notes
 
-- `kong-ingress` overlaps with `kong`. Run one, not both — see
-  `kong-ingress/README.md`.
+- The gateway is `kong` (ns `infra`, `layer=platform`), not an app-tier release. The
+  overlapping `kong-ingress` was deleted — it ran DB-less with no config source, so it
+  could never reach Ready. See `kong/README.md`.
 - Labels are load-bearing: CI selects infrastructure with `-l layer=platform`, so an app
-  labelled `tier: infra` would leak into the platform pipeline. That is why `kong-ingress`
-  is `tier: gateway`.
+  labelled `tier: infra` would leak into the platform pipeline — use `tier: gateway` for
+  any future app-tier gateway.
 - SLO alerts (`prometheusRule`) are defined per service in prod only — extend them as
   services take real traffic.

@@ -12,9 +12,14 @@
 # This keeps Kong stateless and GitOps-friendly.
 #
 # What lives where:
-#   values.yaml.gotmpl → proxy/controller, Gateway API, TLS, sizing
-#   config/            → declarative plugins as KongClusterPlugin CRs (git)
-#   Secret (SOPS)      → plugin credentials (JWT/keys) referenced by CRs
+#   values.yaml.gotmpl  → proxy/controller, Gateway API, TLS, sizing
+#   manifests/plugins.yaml → declarative plugins as KongClusterPlugin CRs.
+#                         ⚠ kubectl-applied, NOT part of the release:
+#                           kubectl apply -f kong/manifests/plugins.yaml
+#                         Until it is applied the `prometheus` plugin is off, so
+#                         serviceMonitor below scrapes base metrics only — no
+#                         per-route request/latency/bandwidth series.
+#   Secret (SOPS)       → plugin credentials (JWT/keys) referenced by CRs
 # ============================================================
 {{- $env    := .Environment.Name }}
 {{- $g      := .Values }}
@@ -49,13 +54,25 @@ env:
 
 # ── Proxy (data plane) ──────────────────────────────────────
 proxy:
-  type: LoadBalancer
+  # ⚠ dev MUST NOT be LoadBalancer. helmDefaults sets `wait: true`, and helm's
+  #   wait blocks until a LoadBalancer Service is given an external IP. kind and
+  #   minikube ship no LB provider, so `status.loadBalancer` stays `{}`, the
+  #   release runs to the 900s timeout and is marked FAILED — while Kong itself
+  #   is 2/2 Running and serving traffic. The failure looks like a broken chart
+  #   and is really a missing cloud controller.
+  #   Matches docs/DEPLOY.md §4 (local → NodePort / port-forward).
+  #   For real LB behaviour at dev: `minikube tunnel` or the metallb addon.
+  type: {{ $isDev | ternary "NodePort" "LoadBalancer" }}
   http:
     enabled: {{ $isDev }}              # non-dev terminates TLS only
   tls:
     enabled: true
+  {{- if not $isDev }}
+  # Only annotate where a real LB exists. At dev this would publish an A record
+  # for api.<domain> pointing at a Service that never gets an address.
   annotations:
     external-dns.alpha.kubernetes.io/hostname: "api.{{ $g.ingressDomain }}"
+  {{- end }}
 
 replicaCount: {{ $c.replicas }}
 resources:

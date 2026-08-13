@@ -70,8 +70,25 @@ reloader:
   mode: auto
 
 # Shared tmp volume — required because securityContext.readOnlyRootFilesystem: true
-# prevents writing to the container FS. /tmp must be an in-memory volume.
+# prevents writing to the container FS. /tmp must be a writable volume.
 # Use name "tmp" consistently across all service files (list replace, not merge).
+#
+# ⚠ `medium: Memory` MAKES THIS TMPFS, AND TMPFS COUNTS AGAINST THE CONTAINER
+#   MEMORY LIMIT. The 128Mi below is deducted from `resources.limits.memory`
+#   before the process allocates anything — at the dev default of 256Mi that is
+#   HALF the budget. Fine for a service that writes a few temp files; not fine
+#   for anything that keeps real state under /tmp.
+#
+#   Observed failure (the now-deleted kong-ingress release): Kong's KONG_PREFIX
+#   pointed at /tmp/kong, putting its LMDB config store in tmpfs. nginx workers
+#   were OOM-killed in a loop while the container stayed `Running` and NOTHING
+#   reported OOMKilled — because it was the workers dying, not PID 1. The only
+#   visible symptom was `[alert] worker process NNNN exited on signal 9` in the
+#   logs, a probe that never passed, and `helmfile sync` blocking to the 900s
+#   timeout.
+#
+#   If a service keeps state under /tmp, override BOTH in its own values file:
+#   drop `medium: Memory` (disk-backed emptyDir) and raise the memory limit.
 extraVolumes:
   - name: tmp
     emptyDir:

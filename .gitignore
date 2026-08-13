@@ -50,3 +50,5 @@ helmfile-*.yaml.build
 Thumbs.db
 *.swp
 *~
+
+.claude
